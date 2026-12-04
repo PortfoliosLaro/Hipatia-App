@@ -1,5 +1,6 @@
 package com.uncamporojo.hipatia.ui.session
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.uncamporojo.hipatia.data.catalog.InstanceView
@@ -17,9 +18,12 @@ import com.uncamporojo.hipatia.data.model.ClubMemberDocument
 import com.uncamporojo.hipatia.data.model.UserDocument
 import com.uncamporojo.hipatia.data.repository.HipatiaAuthRepository
 import com.uncamporojo.hipatia.data.repository.HipatiaSyncRepository
+import com.uncamporojo.hipatia.data.update.GitHubAppUpdateManager
 import com.uncamporojo.hipatia.domain.library.BookRatingKey
 import com.uncamporojo.hipatia.domain.library.LibrarySanitizer
 import com.uncamporojo.hipatia.domain.library.ManualReadingProgressRules
+import com.uncamporojo.hipatia.domain.update.AppReleaseInfo
+import java.io.File
 import kotlin.math.roundToInt
 import com.uncamporojo.hipatia.domain.profile.ProfileBadgeSpec
 import com.uncamporojo.hipatia.domain.profile.ProfileBadgesEngine
@@ -77,6 +81,22 @@ sealed interface PendingChallengeAction {
         val openExternallyAfter: Boolean = false,
         val forceInternalReader: Boolean = false
     ) : PendingChallengeAction
+}
+
+/**
+ * Estado del flujo opcional de actualización de la aplicación desde GitHub Releases.
+ */
+sealed interface AppUpdateDialogState {
+    data object Hidden : AppUpdateDialogState
+    data class Available(val release: AppReleaseInfo) : AppUpdateDialogState
+    data class Downloading(val release: AppReleaseInfo, val progress: Float?) : AppUpdateDialogState
+    data class ReadyToInstall(
+        val release: AppReleaseInfo,
+        val apkFile: File,
+        val needsPermission: Boolean,
+        val permissionDeniedOnce: Boolean = false
+    ) : AppUpdateDialogState
+    data class Error(val release: AppReleaseInfo, val message: String) : AppUpdateDialogState
 }
 
 /**
@@ -172,7 +192,8 @@ data class HipatiaSessionUiState(
     val activePublicProfile: PublicProfileUiModel? = null,
     val isLoadingPublicProfile: Boolean = false,
     val isUploadingAvatar: Boolean = false,
-    val profileBadges: List<ProfileBadgeSpec> = emptyList()
+    val profileBadges: List<ProfileBadgeSpec> = emptyList(),
+    val appUpdateState: AppUpdateDialogState = AppUpdateDialogState.Hidden
 )
 
 class HipatiaSessionViewModel(
@@ -203,6 +224,8 @@ class HipatiaSessionViewModel(
     private var userBookRatingsJob: Job? = null
     private var userBookListsJob: Job? = null
     private var clubSyncJob: Job? = null
+    private var hasCheckedAppUpdate: Boolean = false
+    private var appUpdateDownloadJob: Job? = null
     private var observedClubId: String? = null
     private var hasLoadedClubMemberships: Boolean = false
     private val legacyMigrationAttemptedKeys = mutableSetOf<String>()
@@ -2421,5 +2444,152 @@ class HipatiaSessionViewModel(
 
     fun clearMessages() {
         _uiState.update { it.copy(errorMessage = null, infoMessage = null) }
+    }
+
+    fun checkForAppUpdateOnStartup(
+        preferencesManager: HipatiaPreferencesManager,
+        currentVersionName: String
+    ) {
+        if (hasCheckedAppUpdate) return
+        hasCheckedAppUpdate = true
+
+        viewModelScope.launch {
+            val skippedTag = withContext(Dispatchers.IO) {
+                preferencesManager.getSkippedUpdateTag()
+            }
+            val release = GitHubAppUpdateManager.checkForUpdate(
+                currentVersionName = currentVersionName,
+                skippedTag = skippedTag
+            ) ?: return@launch
+
+            _uiState.update { state ->
+                if (state.appUpdateState is AppUpdateDialogState.Hidden) {
+                    state.copy(appUpdateState = AppUpdateDialogState.Available(release))
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    fun startAppUpdateDownload(
+        context: Context,
+        release: AppReleaseInfo,
+        onInstallReady: (AppReleaseInfo, File) -> Unit
+    ) {
+        val asset = release.apkAsset ?: return
+        appUpdateDownloadJob?.cancel()
+        val appContext = context.applicationContext
+
+        appUpdateDownloadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(appUpdateState = AppUpdateDialogState.Downloading(release, progress = 0f))
+            }
+
+            val result = GitHubAppUpdateManager.downloadApk(
+                context = appContext,
+                asset = asset,
+                onProgress = { progress ->
+                    _uiState.update { state ->
+                        if (state.appUpdateState is AppUpdateDialogState.Downloading) {
+                            state.copy(
+                                appUpdateState = AppUpdateDialogState.Downloading(release, progress)
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }
+            )
+
+            result.fold(
+                onSuccess = { apkFile ->
+                    val needsPermission = !GitHubAppUpdateManager.canInstallPackages(appContext)
+                    _uiState.update {
+                        it.copy(
+                            appUpdateState = AppUpdateDialogState.ReadyToInstall(
+                                release = release,
+                                apkFile = apkFile,
+                                needsPermission = needsPermission
+                            )
+                        )
+                    }
+                    if (!needsPermission) {
+                        onInstallReady(release, apkFile)
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            appUpdateState = AppUpdateDialogState.Error(
+                                release = release,
+                                message = error.message
+                                    ?: "No se pudo descargar la actualización. Puedes abrir la versión en el navegador."
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun cancelAppUpdateDownload() {
+        appUpdateDownloadJob?.cancel()
+        appUpdateDownloadJob = null
+        _uiState.update { it.copy(appUpdateState = AppUpdateDialogState.Hidden) }
+    }
+
+    fun dismissAppUpdateDialog() {
+        if (_uiState.value.appUpdateState is AppUpdateDialogState.Downloading) return
+        _uiState.update { it.copy(appUpdateState = AppUpdateDialogState.Hidden) }
+    }
+
+    fun skipAppUpdateVersion(
+        preferencesManager: HipatiaPreferencesManager,
+        tagName: String
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferencesManager.saveSkippedUpdateTag(tagName)
+        }
+        _uiState.update { it.copy(appUpdateState = AppUpdateDialogState.Hidden) }
+    }
+
+    fun onInstallPermissionResult(
+        context: Context,
+        onInstallReady: (AppReleaseInfo, File) -> Unit
+    ) {
+        val current = _uiState.value.appUpdateState as? AppUpdateDialogState.ReadyToInstall ?: return
+        val granted = GitHubAppUpdateManager.canInstallPackages(context.applicationContext)
+        if (granted) {
+            _uiState.update {
+                it.copy(
+                    appUpdateState = current.copy(
+                        needsPermission = false,
+                        permissionDeniedOnce = false
+                    )
+                )
+            }
+            onInstallReady(current.release, current.apkFile)
+        } else {
+            _uiState.update {
+                it.copy(
+                    appUpdateState = current.copy(
+                        needsPermission = true,
+                        permissionDeniedOnce = true
+                    )
+                )
+            }
+        }
+    }
+
+    fun markInstallLaunchError(release: AppReleaseInfo) {
+        _uiState.update {
+            it.copy(
+                appUpdateState = AppUpdateDialogState.Error(
+                    release = release,
+                    message = "No se pudo abrir el instalador del sistema. Puedes descargar el APK desde el navegador."
+                )
+            )
+        }
     }
 }

@@ -401,6 +401,19 @@ class HipatiaPreferencesManager(context: Context) {
         prefs.edit { putBoolean(KEY_READER_BLUE_LIGHT_FILTER, enabled) }
     }
 
+    fun getSkippedUpdateTag(): String? {
+        val raw = prefs.getString(KEY_SKIPPED_UPDATE_TAG, null)?.trim()
+        return raw?.takeIf { it.isNotEmpty() }
+    }
+
+    fun saveSkippedUpdateTag(tag: String?) {
+        val clean = tag?.trim().orEmpty()
+        prefs.edit {
+            if (clean.isEmpty()) remove(KEY_SKIPPED_UPDATE_TAG)
+            else putString(KEY_SKIPPED_UPDATE_TAG, clean)
+        }
+    }
+
     private fun parseDownloadsInfo(raw: String): Pair<Int, Int> {
         if (raw.isBlank()) return 0 to 0
         val match = DOWNLOADS_INFO_REGEX.find(raw) ?: return 0 to 0
@@ -444,6 +457,7 @@ class HipatiaPreferencesManager(context: Context) {
         private const val KEY_READER_SCROLL_MODE = "reader_scroll_mode"
         private const val KEY_READER_TEXT_ALIGN = "reader_text_align"
         private const val KEY_READER_BLUE_LIGHT_FILTER = "reader_blue_light_filter"
+        private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"
 
         private val DOWNLOADS_INFO_REGEX = Regex("""(\d+)\s*/\s*(\d+)""")
     }

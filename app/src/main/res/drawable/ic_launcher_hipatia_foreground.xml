@@ -3,8 +3,9 @@
     android:width="108dp"
     android:height="108dp">
     <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_hipatia_logo"
-        android:gravity="center" />
+        android:bottom="18dp"
+        android:drawable="@drawable/ic_hipatia_launcher_mark"
+        android:left="18dp"
+        android:right="18dp"
+        android:top="18dp" />
 </layer-list>

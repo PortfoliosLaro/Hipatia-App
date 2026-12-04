@@ -1,10 +1,14 @@
 package com.uncamporojo.hipatia
 
+import android.app.UiModeManager
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,9 +35,13 @@ class MainActivity : FragmentActivity() {
         com.uncamporojo.hipatia.data.network.BackgroundChallengeSolver.attachHostActivity(this)
         val preferencesManager = HipatiaPreferencesManager(applicationContext)
         val initialThemeMode = preferencesManager.loadPreferences().themeMode
+        syncApplicationNightMode(initialThemeMode)
 
         setContent {
             var themeMode by remember { mutableStateOf(initialThemeMode) }
+            LaunchedEffect(themeMode) {
+                syncApplicationNightMode(themeMode)
+            }
             HipatiaTheme(themeMode = themeMode) {
                 HipatiaAppRoot(
                     themeMode = themeMode,
@@ -57,6 +65,24 @@ class MainActivity : FragmentActivity() {
             }
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(factory)
         }
+    }
+
+    private fun syncApplicationNightMode(themeMode: ThemeMode) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val uiModeManager = getSystemService(UiModeManager::class.java) ?: return
+        val currentNightMask = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val desiredNightMode = when (themeMode) {
+            ThemeMode.LIGHT_PAPYRUS -> {
+                if (currentNightMask == Configuration.UI_MODE_NIGHT_NO) return
+                UiModeManager.MODE_NIGHT_NO
+            }
+            ThemeMode.DARK_LIBRARY -> {
+                if (currentNightMask == Configuration.UI_MODE_NIGHT_YES) return
+                UiModeManager.MODE_NIGHT_YES
+            }
+            ThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+        }
+        runCatching { uiModeManager.setApplicationNightMode(desiredNightMode) }
     }
 
     override fun onDestroy() {

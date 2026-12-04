@@ -35,6 +35,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.uncamporojo.hipatia.BuildConfig
 import com.uncamporojo.hipatia.data.catalog.MirrorService
 import com.uncamporojo.hipatia.data.catalog.SearchProviderId
 import com.uncamporojo.hipatia.data.catalog.WebVerificationRequiredException
@@ -43,9 +44,12 @@ import com.uncamporojo.hipatia.data.local.ExternalReaderHelper
 import com.uncamporojo.hipatia.data.local.HipatiaPreferencesManager
 import com.uncamporojo.hipatia.data.local.LocalBookStorageManager
 import com.uncamporojo.hipatia.data.notifications.HipatiaNotificationManager
+import com.uncamporojo.hipatia.data.update.GitHubAppUpdateManager
 import com.uncamporojo.hipatia.domain.library.BookListRules
 import com.uncamporojo.hipatia.domain.library.BookRatingKey
 import com.uncamporojo.hipatia.domain.library.LibrarySanitizer
+import com.uncamporojo.hipatia.domain.update.AppReleaseInfo
+import com.uncamporojo.hipatia.ui.components.AppUpdateDialog
 import com.uncamporojo.hipatia.ui.components.BookDetailSheet
 import com.uncamporojo.hipatia.ui.components.ManualProgressDialog
 import com.uncamporojo.hipatia.ui.components.BookListPickerSheet
@@ -79,6 +83,7 @@ import com.uncamporojo.hipatia.ui.screens.library.LibraryScreen
 import com.uncamporojo.hipatia.ui.screens.profile.ProfileScreen
 import com.uncamporojo.hipatia.ui.screens.reader.KindleReaderScreen
 import com.uncamporojo.hipatia.ui.screens.settings.SettingsScreen
+import com.uncamporojo.hipatia.ui.session.AppUpdateDialogState
 import com.uncamporojo.hipatia.ui.session.HipatiaSessionUiState
 import com.uncamporojo.hipatia.ui.session.HipatiaSessionViewModel
 import com.uncamporojo.hipatia.ui.session.PendingChallengeAction
@@ -132,6 +137,28 @@ fun HipatiaAppRoot(
         sessionViewModel.hydrateLocalStorageState(
             savedStates = localStoragePair.first,
             persistedDownloads = localStoragePair.second
+        )
+        sessionViewModel.checkForAppUpdateOnStartup(
+            preferencesManager = preferencesManager,
+            currentVersionName = BuildConfig.VERSION_NAME
+        )
+    }
+
+    val appContext = context.applicationContext
+    val launchApkInstaller: (AppReleaseInfo, File) -> Unit = { release, apkFile ->
+        runCatching {
+            appContext.startActivity(GitHubAppUpdateManager.createInstallApkIntent(appContext, apkFile))
+        }.onFailure {
+            sessionViewModel.markInstallLaunchError(release)
+        }
+    }
+
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        sessionViewModel.onInstallPermissionResult(
+            context = context,
+            onInstallReady = launchApkInstaller
         )
     }
 
@@ -350,6 +377,36 @@ fun HipatiaAppRoot(
             )
         }
     }
+
+    AppUpdateDialog(
+        state = sessionState.appUpdateState,
+        onStartDownload = { release ->
+            sessionViewModel.startAppUpdateDownload(
+                context = context,
+                release = release,
+                onInstallReady = launchApkInstaller
+            )
+        },
+        onCancelDownload = sessionViewModel::cancelAppUpdateDownload,
+        onDismissLater = sessionViewModel::dismissAppUpdateDialog,
+        onSkipVersion = { tagName ->
+            sessionViewModel.skipAppUpdateVersion(preferencesManager, tagName)
+        },
+        onRequestInstallPermission = {
+            runCatching {
+                installPermissionLauncher.launch(
+                    GitHubAppUpdateManager.createInstallPermissionIntent(context)
+                )
+            }
+        },
+        onInstallApk = launchApkInstaller,
+        onOpenInBrowser = { url ->
+            GitHubAppUpdateManager.createOpenBrowserIntent(url)?.let { intent ->
+                runCatching { context.startActivity(intent) }
+            }
+            sessionViewModel.dismissAppUpdateDialog()
+        }
+    )
 }
 
 @Composable
