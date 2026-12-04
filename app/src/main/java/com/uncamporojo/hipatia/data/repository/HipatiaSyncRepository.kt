@@ -37,6 +37,7 @@ import com.uncamporojo.hipatia.data.model.UsernameClaimDocument
 import com.uncamporojo.hipatia.domain.club.ClubCalendarUtils
 import com.uncamporojo.hipatia.domain.club.ClubDomainRules
 import com.uncamporojo.hipatia.domain.club.InviteCodeGenerator
+import com.uncamporojo.hipatia.data.model.BetaAccessDocument
 import com.uncamporojo.hipatia.domain.club.LeaveClubPolicy
 import com.uncamporojo.hipatia.domain.club.PollProposalEntry
 import com.uncamporojo.hipatia.domain.club.PollVoteValidationResult
@@ -66,6 +67,11 @@ import kotlinx.coroutines.tasks.await
 import java.time.YearMonth
 import java.util.UUID
 
+sealed interface BetaAccessObservation {
+    data class Loaded(val document: BetaAccessDocument?) : BetaAccessObservation
+    data class Error(val cause: Throwable) : BetaAccessObservation
+}
+
 data class ClubRealtimeBundle(
     val club: ClubDocument? = null,
     val bookOfTheMonth: BookUiModel? = null,
@@ -89,6 +95,45 @@ class HipatiaSyncRepository(
     private val auth: FirebaseAuth = Firebase.auth,
     private val storage: FirebaseStorage = FirebaseStorage.getInstance()
 ) {
+
+    /**
+     * Escucha en tiempo real el estado de acceso a la Beta privada en `beta_access/{uid}`.
+     */
+    fun observeBetaAccess(uid: String): Flow<BetaAccessObservation> = callbackFlow {
+        val registration = firestore.collection("beta_access")
+            .document(uid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    trySend(BetaAccessObservation.Error(error))
+                    return@addSnapshotListener
+                }
+                val doc = snapshot?.takeIf { it.exists() }?.toObject(BetaAccessDocument::class.java)
+                trySend(BetaAccessObservation.Loaded(doc))
+            }
+        awaitClose { registration.remove() }
+    }
+
+    /**
+     * Envía una solicitud de acceso a la Beta privada creando `beta_access/{uid}` con `status = "pending"`.
+     */
+    suspend fun requestBetaAccess(
+        uid: String,
+        email: String,
+        displayName: String
+    ): Result<Unit> = runCatchingResult {
+        val payload = hashMapOf(
+            "uid" to uid,
+            "email" to email.trim().take(320),
+            "displayName" to displayName.trim().take(80),
+            "status" to "pending",
+            "requestedAt" to FieldValue.serverTimestamp()
+        )
+        firestore.collection("beta_access")
+            .document(uid)
+            .set(payload)
+            .await()
+        Unit
+    }
 
     /**
      * Escucha constante en tiempo real del documento `users/{uid}`.

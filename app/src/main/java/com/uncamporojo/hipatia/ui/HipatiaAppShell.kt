@@ -74,6 +74,7 @@ import com.uncamporojo.hipatia.ui.model.ShowcaseBookUiModel
 import com.uncamporojo.hipatia.ui.navigation.HipatiaRoutes
 import com.uncamporojo.hipatia.ui.navigation.HipatiaTopLevelDestination
 import com.uncamporojo.hipatia.ui.screens.auth.AuthScreen
+import com.uncamporojo.hipatia.ui.screens.auth.BetaAccessGateScreen
 import com.uncamporojo.hipatia.ui.screens.calendar.CalendarScreen
 import com.uncamporojo.hipatia.ui.screens.club.ClubManagementScreen
 import com.uncamporojo.hipatia.ui.screens.club.ClubOnboardingScreen
@@ -239,6 +240,20 @@ fun HipatiaAppRoot(
                 onCompleteGoogleHandle = sessionViewModel::completeGoogleHandle,
                 onSignOutClick = sessionViewModel::signOut,
                 onSendPasswordResetEmail = sessionViewModel::sendPasswordResetEmail,
+                modifier = modifier
+            )
+        }
+
+        sessionState.stage == SessionStage.NEEDS_BETA_ACCESS -> {
+            BetaAccessGateScreen(
+                status = sessionState.betaAccessStatus,
+                userEmail = sessionState.betaAccessEmail,
+                userDisplayName = sessionState.betaAccessDisplayName,
+                isRequesting = sessionState.isRequestingBetaAccess,
+                errorMessage = sessionState.errorMessage,
+                onRequestAccess = sessionViewModel::requestBetaAccess,
+                onRetry = sessionViewModel::retryBetaAccessCheck,
+                onSignOut = sessionViewModel::signOut,
                 modifier = modifier
             )
         }

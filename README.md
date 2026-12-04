@@ -2,7 +2,7 @@
 
 **Hipatia** es una aplicación Android gratuita y de código abierto para disfrutar de la lectura compartida: organiza tu club de lectura en tiempo real, gestiona tu biblioteca personal y lee libros en formato **EPUB** y **PDF** desde un lector integrado.
 
-- **Versión actual:** `0.1.2-beta`
+- **Versión actual:** `0.1.3-beta`
 - **Requisitos:** Android 8.1 o superior
 
 ---

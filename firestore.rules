@@ -4,6 +4,13 @@ rules_version = '2';
 // Assumed Data Model (Hipatia - Cloud Firestore)
 // ===============================================================
 //
+// Collection: beta_access/{uid}
+//   - uid: string (required, == uid, immutable)
+//   - email: string (required, <= 320, valid email or empty)
+//   - displayName: string (required, 0..80)
+//   - status: string (required, 'pending' on create; 'approved' / 'rejected' managed via Firebase Console)
+//   - requestedAt: timestamp (required, == request.time on create, immutable)
+//
 // Collection: users/{uid}
 //   - uid: string (required, == uid, immutable)
 //   - email: string (required, <= 320, valid email or empty if federated without email)
@@ -191,6 +198,16 @@ service cloud.firestore {
       return role in ['ADMIN', 'SUPERVISOR', 'MEMBER'];
     }
 
+    function betaAccessPath() {
+      return /databases/$(database)/documents/beta_access/$(request.auth.uid);
+    }
+
+    function isBetaApproved() {
+      return isSignedIn() &&
+        exists(betaAccessPath()) &&
+        get(betaAccessPath()).data.status == 'approved';
+    }
+
     function userPath(uid) {
       return /databases/$(database)/documents/users/$(uid);
     }
@@ -244,6 +261,20 @@ service cloud.firestore {
     // ===============================================================
     // Domain Validators
     // ===============================================================
+
+    function isValidBetaAccess(data, uid) {
+      let fields = ['uid', 'email', 'displayName', 'status', 'requestedAt'];
+      return hasOnlyAllowedFields(fields) &&
+        hasRequiredFields(fields) &&
+        data.uid == uid &&
+        validStringLength(data.uid, 1, 128) &&
+        data.email is string &&
+        data.email.size() <= 320 &&
+        (data.email == '' || isValidEmail(data.email)) &&
+        validStringLength(data.displayName, 0, 80) &&
+        data.status == 'pending' &&
+        data.requestedAt == request.time;
+    }
 
     function isValidUser(data, uid) {
       let allowedFields = [
@@ -759,6 +790,14 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
+    // Solicitudes de acceso a la beta privada (lectura del propietario; creación solo en 'pending'; aprobación manual en Console)
+    match /beta_access/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create: if isOwner(uid) && isValidBetaAccess(request.resource.data, uid);
+      allow update, delete: if false;
+    }
+
     // Perfiles privados de usuario (contienen email y código de club activo: solo lectura del propietario)
     match /users/{uid} {
       allow read: if isOwner(uid);
@@ -774,45 +813,50 @@ service cloud.firestore {
 
       // Estado personal de lectura (progreso, marcadores, citas subrayadas)
       match /reading_states/{bookId} {
-        allow read: if isOwner(uid);
-        allow create, update: if isOwner(uid) && isValidReadingState(request.resource.data);
-        allow delete: if isOwner(uid);
+        allow read: if isOwner(uid) && isBetaApproved();
+        allow create, update: if isOwner(uid) && isBetaApproved() && isValidReadingState(request.resource.data);
+        allow delete: if isOwner(uid) && isBetaApproved();
       }
 
       // Membresías multi-club del usuario
       match /club_memberships/{clubId} {
-        allow read: if isOwner(uid);
-        allow create: if isOwner(uid) && isValidClubMembership(request.resource.data, clubId);
+        allow read: if isOwner(uid) && isBetaApproved();
+        allow create: if isOwner(uid) && isBetaApproved() && isValidClubMembership(request.resource.data, clubId);
         allow update: if isOwner(uid) &&
+          isBetaApproved() &&
           isValidClubMembership(request.resource.data, clubId) &&
           areImmutableFieldsUnchanged(['clubId']) &&
           (
             request.resource.data.joinedAt == resource.data.joinedAt ||
             request.resource.data.joinedAt == request.time
           );
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) && isBetaApproved();
       }
 
       // Valoraciones personales de libros (0.5..5.0)
       match /book_ratings/{ratingKey} {
-        allow read: if isOwner(uid);
-        allow create: if isOwner(uid) && isValidBookRating(request.resource.data, ratingKey);
+        allow read: if isOwner(uid) && isBetaApproved();
+        allow create: if isOwner(uid) && isBetaApproved() && isValidBookRating(request.resource.data, ratingKey);
         allow update: if isOwner(uid) &&
+          isBetaApproved() &&
           isValidBookRating(request.resource.data, ratingKey) &&
           areImmutableFieldsUnchanged(['ratingKey']);
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) && isBetaApproved();
       }
 
       // Listas de lectura personales con privacidad (PRIVATE, CLUB, PUBLIC)
       match /book_lists/{listId} {
-        allow read: if isOwner(uid) ||
+        allow read: if isBetaApproved() && (
+          isOwner(uid) ||
           (resource.data.visibility == 'PUBLIC' && isSignedIn()) ||
-          (resource.data.visibility == 'CLUB' && isSignedIn() && resource.data.sharedClubId is string && isClubMember(resource.data.sharedClubId));
-        allow create: if isOwner(uid) && isValidBookList(request.resource.data, listId, uid);
+          (resource.data.visibility == 'CLUB' && isSignedIn() && resource.data.sharedClubId is string && isClubMember(resource.data.sharedClubId))
+        );
+        allow create: if isOwner(uid) && isBetaApproved() && isValidBookList(request.resource.data, listId, uid);
         allow update: if isOwner(uid) &&
+          isBetaApproved() &&
           isValidBookList(request.resource.data, listId, uid) &&
           areImmutableFieldsUnchanged(['id', 'ownerUid', 'createdAt']);
-        allow delete: if isOwner(uid) && (
+        allow delete: if isOwner(uid) && isBetaApproved() && (
           (
             listId != 'list_future_reads' &&
             !(('isDefaultFutureReads' in resource.data && resource.data.isDefaultFutureReads == true) ||
@@ -824,14 +868,15 @@ service cloud.firestore {
       }
     }
 
-    // Perfiles públicos de usuario (sin email ni códigos de club; lectura para usuarios autenticados)
+    // Perfiles públicos de usuario (sin email ni códigos de club; lectura para usuarios autenticados y aprobados en beta)
     match /public_profiles/{uid} {
-      allow read: if isSignedIn();
-      allow create: if isOwner(uid) && isValidPublicProfile(request.resource.data, uid);
+      allow read: if isSignedIn() && isBetaApproved();
+      allow create: if isOwner(uid) && isBetaApproved() && isValidPublicProfile(request.resource.data, uid);
       allow update: if isOwner(uid) &&
+        isBetaApproved() &&
         isValidPublicProfile(request.resource.data, uid) &&
         areImmutableFieldsUnchanged(['uid']);
-      allow delete: if isOwner(uid);
+      allow delete: if isOwner(uid) && isBetaApproved();
     }
 
     // Reserva atómica de @handle único:
@@ -870,9 +915,10 @@ service cloud.firestore {
 
     // Códigos de invitación privada (solo lookup exacto por código; prohibido listar todos los códigos)
     match /invite_codes/{code} {
-      allow get: if isSignedIn();
+      allow get: if isSignedIn() && isBetaApproved();
       allow list: if false;
       allow create: if isSignedIn() &&
+        isBetaApproved() &&
         request.resource.data.createdByUid == request.auth.uid &&
         isValidInviteCode(request.resource.data, code) &&
         (
@@ -880,6 +926,7 @@ service cloud.firestore {
           isClubAdmin(request.resource.data.clubId)
         );
       allow update: if isSignedIn() &&
+        isBetaApproved() &&
         isValidInviteCode(request.resource.data, code) &&
         areImmutableFieldsUnchanged(['code', 'clubId', 'createdByUid', 'createdAt']) &&
         isClubAdmin(resource.data.clubId);
@@ -891,10 +938,11 @@ service cloud.firestore {
       // `get` restringido a miembros del club para evitar que usuarios autenticados que conozcan/adivinen
       // un `clubId` lean metadatos privados (incluido `inviteCode`); `list` está bloqueado para impedir
       // descubrir clubes privados.
-      allow get: if isSignedIn() && isClubMember(clubId);
+      allow get: if isSignedIn() && isBetaApproved() && isClubMember(clubId);
       allow list: if false;
 
       allow create: if isSignedIn() &&
+        isBetaApproved() &&
         request.resource.data.ownerUid == request.auth.uid &&
         request.resource.data.memberCount == 1 &&
         !isClubArchived(request.resource.data) &&
@@ -903,6 +951,7 @@ service cloud.firestore {
         getAfter(memberPath(clubId, request.auth.uid)).data.role == 'ADMIN';
 
       allow update: if isSignedIn() &&
+        isBetaApproved() &&
         isValidClub(request.resource.data, clubId) &&
         areImmutableFieldsUnchanged(['id', 'createdAt']) &&
         (
@@ -998,16 +1047,18 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isClubAdmin(clubId) &&
+      allow delete: if isBetaApproved() &&
+        isClubAdmin(clubId) &&
         resource.data.memberCount == 1 &&
         !existsAfter(memberPath(clubId, request.auth.uid));
 
       // Miembros del club
       match /members/{memberUid} {
-        allow get: if isClubMember(clubId) || isOwner(memberUid);
-        allow list: if isClubMember(clubId);
+        allow get: if isBetaApproved() && (isClubMember(clubId) || isOwner(memberUid));
+        allow list: if isBetaApproved() && isClubMember(clubId);
 
         allow create: if isSignedIn() &&
+          isBetaApproved() &&
           isValidClubMember(request.resource.data, memberUid) &&
           (
             // Creador fundando el club en la misma transacción con rol ADMIN
@@ -1031,6 +1082,7 @@ service cloud.firestore {
           );
 
         allow update: if isSignedIn() &&
+          isBetaApproved() &&
           isValidClubMember(request.resource.data, memberUid) &&
           areImmutableFieldsUnchanged(['uid']) &&
           (
@@ -1051,7 +1103,7 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isSignedIn() && (
+        allow delete: if isSignedIn() && isBetaApproved() && (
           // Auto-salida de miembro no-propietario
           (
             isOwner(memberUid) &&
@@ -1104,10 +1156,12 @@ service cloud.firestore {
 
       // Libros del club: lectura para miembros; progreso/valoración personal por miembro; catálogo por ADMIN/SUPERVISOR
       match /books/{bookId} {
-        allow read: if isClubMember(clubId);
-        allow create: if isClubAdminOrSupervisor(clubId) &&
+        allow read: if isBetaApproved() && isClubMember(clubId);
+        allow create: if isBetaApproved() &&
+          isClubAdminOrSupervisor(clubId) &&
           isValidClubBook(request.resource.data, bookId);
-        allow update: if isClubMember(clubId) &&
+        allow update: if isBetaApproved() &&
+          isClubMember(clubId) &&
           isValidClubBook(request.resource.data, bookId) &&
           areImmutableFieldsUnchanged(['id']) &&
           (
@@ -1180,15 +1234,17 @@ service cloud.firestore {
               )
             )
           );
-        allow delete: if isClubAdminOrSupervisor(clubId);
+        allow delete: if isBetaApproved() && isClubAdminOrSupervisor(clubId);
       }
 
       // Encuestas del club: lectura, voto y propuestas (máx. 2) por miembro; gestión por ADMIN/SUPERVISOR
       match /polls/{pollId} {
-        allow read: if isClubMember(clubId);
-        allow create: if isClubAdminOrSupervisor(clubId) &&
+        allow read: if isBetaApproved() && isClubMember(clubId);
+        allow create: if isBetaApproved() &&
+          isClubAdminOrSupervisor(clubId) &&
           isValidPoll(request.resource.data, pollId);
-        allow update: if isClubMember(clubId) &&
+        allow update: if isBetaApproved() &&
+          isClubMember(clubId) &&
           isValidPoll(request.resource.data, pollId) &&
           areImmutableFieldsUnchanged(['id']) &&
           (
@@ -1197,13 +1253,14 @@ service cloud.firestore {
             isValidPollProposalAdd() ||
             isValidPollProposalRemove()
           );
-        allow delete: if isClubAdminOrSupervisor(clubId);
+        allow delete: if isBetaApproved() && isClubAdminOrSupervisor(clubId);
       }
 
       // Pensamientos/debates del club: lectura y publicación para miembros; edición restringida por autor; likes y comentarios atómicos
       match /thoughts/{thoughtId} {
-        allow read: if isClubMember(clubId);
-        allow create: if isClubMember(clubId) &&
+        allow read: if isBetaApproved() && isClubMember(clubId);
+        allow create: if isBetaApproved() &&
+          isClubMember(clubId) &&
           request.resource.data.authorUid == request.auth.uid &&
           request.resource.data.commentsCount == 0 &&
           (!('lastCommentId' in request.resource.data) || request.resource.data.lastCommentId == null) &&
@@ -1214,7 +1271,8 @@ service cloud.firestore {
             request.resource.data.likedByUids[0] == request.auth.uid
           ) &&
           isValidThought(request.resource.data, thoughtId);
-        allow update: if isClubMember(clubId) &&
+        allow update: if isBetaApproved() &&
+          isClubMember(clubId) &&
           isValidThought(request.resource.data, thoughtId) &&
           areImmutableFieldsUnchanged(['id', 'authorUid', 'createdAt']) &&
           (
@@ -1227,15 +1285,16 @@ service cloud.firestore {
             isValidThoughtLikeUpdate() ||
             isValidThoughtCommentsCountUpdate(clubId, thoughtId)
           );
-        allow delete: if isClubMember(clubId) && (
+        allow delete: if isBetaApproved() && isClubMember(clubId) && (
           resource.data.authorUid == request.auth.uid ||
           isClubAdminOrSupervisor(clubId)
         );
 
         // Respuestas/comentarios en hilo de un pensamiento
         match /comments/{commentId} {
-          allow read: if isClubMember(clubId);
-          allow create: if isClubMember(clubId) &&
+          allow read: if isBetaApproved() && isClubMember(clubId);
+          allow create: if isBetaApproved() &&
+            isClubMember(clubId) &&
             request.resource.data.authorUid == request.auth.uid &&
             isValidThoughtComment(request.resource.data, commentId) &&
             exists(thoughtPath(clubId, thoughtId)) &&
@@ -1243,7 +1302,8 @@ service cloud.firestore {
               get(thoughtPath(clubId, thoughtId)).data.commentsCount + 1 &&
             getAfter(thoughtPath(clubId, thoughtId)).data.lastCommentId == commentId;
           allow update: if false;
-          allow delete: if isClubMember(clubId) &&
+          allow delete: if isBetaApproved() &&
+            isClubMember(clubId) &&
             (
               resource.data.authorUid == request.auth.uid ||
               isClubAdminOrSupervisor(clubId)
@@ -1267,14 +1327,16 @@ service cloud.firestore {
 
       // Eventos del calendario del club: lectura para miembros; gestión por ADMIN/SUPERVISOR
       match /events/{eventId} {
-        allow read: if isClubMember(clubId);
-        allow create: if isClubAdminOrSupervisor(clubId) &&
+        allow read: if isBetaApproved() && isClubMember(clubId);
+        allow create: if isBetaApproved() &&
+          isClubAdminOrSupervisor(clubId) &&
           request.resource.data.createdByUid == request.auth.uid &&
           isValidClubEvent(request.resource.data, eventId);
-        allow update: if isClubAdminOrSupervisor(clubId) &&
+        allow update: if isBetaApproved() &&
+          isClubAdminOrSupervisor(clubId) &&
           isValidClubEvent(request.resource.data, eventId) &&
           areImmutableFieldsUnchanged(['id', 'createdByUid', 'createdAt']);
-        allow delete: if isClubAdminOrSupervisor(clubId);
+        allow delete: if isBetaApproved() && isClubAdminOrSupervisor(clubId);
       }
     }
 

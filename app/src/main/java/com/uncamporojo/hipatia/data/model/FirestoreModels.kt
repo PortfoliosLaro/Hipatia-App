@@ -774,3 +774,15 @@ data class UserReadingStateDocument(
         )
     }
 }
+
+/**
+ * Documento de control de acceso a la Beta privada en `beta_access/{uid}`.
+ */
+data class BetaAccessDocument(
+    val uid: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val status: String = "",
+    @ServerTimestamp
+    val requestedAt: Timestamp? = null
+)

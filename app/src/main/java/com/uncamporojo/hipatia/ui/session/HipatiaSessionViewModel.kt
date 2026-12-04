@@ -16,9 +16,12 @@ import com.uncamporojo.hipatia.data.local.HipatiaPreferencesManager
 import com.uncamporojo.hipatia.data.model.ClubDocument
 import com.uncamporojo.hipatia.data.model.ClubMemberDocument
 import com.uncamporojo.hipatia.data.model.UserDocument
+import com.uncamporojo.hipatia.data.repository.BetaAccessObservation
 import com.uncamporojo.hipatia.data.repository.HipatiaAuthRepository
 import com.uncamporojo.hipatia.data.repository.HipatiaSyncRepository
 import com.uncamporojo.hipatia.data.update.GitHubAppUpdateManager
+import com.uncamporojo.hipatia.domain.auth.BetaAccessRules
+import com.uncamporojo.hipatia.domain.auth.BetaAccessStatus
 import com.uncamporojo.hipatia.domain.library.BookRatingKey
 import com.uncamporojo.hipatia.domain.library.LibrarySanitizer
 import com.uncamporojo.hipatia.domain.library.ManualReadingProgressRules
@@ -63,6 +66,7 @@ import kotlinx.coroutines.withContext
 enum class SessionStage {
     LOADING,
     UNAUTHENTICATED,
+    NEEDS_BETA_ACCESS,
     NEEDS_GOOGLE_HANDLE,
     NEEDS_CLUB_ONBOARDING,
     AUTHENTICATED_READY
@@ -193,6 +197,10 @@ data class HipatiaSessionUiState(
     val isLoadingPublicProfile: Boolean = false,
     val isUploadingAvatar: Boolean = false,
     val profileBadges: List<ProfileBadgeSpec> = emptyList(),
+    val betaAccessStatus: BetaAccessStatus = BetaAccessStatus.LOADING,
+    val betaAccessEmail: String = "",
+    val betaAccessDisplayName: String = "",
+    val isRequestingBetaAccess: Boolean = false,
     val appUpdateState: AppUpdateDialogState = AppUpdateDialogState.Hidden
 )
 
@@ -218,6 +226,7 @@ class HipatiaSessionViewModel(
         authRepository = authRepository
     )
 
+    private var betaAccessJob: Job? = null
     private var userProfileJob: Job? = null
     private var userReadingStatesJob: Job? = null
     private var userClubMembershipsJob: Job? = null
@@ -226,6 +235,8 @@ class HipatiaSessionViewModel(
     private var clubSyncJob: Job? = null
     private var hasCheckedAppUpdate: Boolean = false
     private var appUpdateDownloadJob: Job? = null
+    private var activeAuthUid: String? = null
+    private var approvedBetaUid: String? = null
     private var observedClubId: String? = null
     private var hasLoadedClubMemberships: Boolean = false
     private val legacyMigrationAttemptedKeys = mutableSetOf<String>()
@@ -245,23 +256,30 @@ class HipatiaSessionViewModel(
         observeAuthChanges()
     }
 
+    private fun cancelAuthenticatedDataJobs() {
+        userProfileJob?.cancel()
+        userReadingStatesJob?.cancel()
+        userClubMembershipsJob?.cancel()
+        userBookRatingsJob?.cancel()
+        userBookListsJob?.cancel()
+        clubSyncJob?.cancel()
+        readerSyncJobsByBookId.values.forEach { it.cancel() }
+        readerSyncJobsByBookId.clear()
+        observedClubId = null
+        hasLoadedClubMemberships = false
+        legacyMigrationAttemptedKeys.clear()
+        handlingRemovedClubId = null
+        lastSyncedMembershipSnapshotKey = null
+        lastSyncedPublicProfileKey = null
+    }
+
     private fun observeAuthChanges() {
         viewModelScope.launch {
             authRepository.observeAuthUser().collectLatest { firebaseUser ->
-                userProfileJob?.cancel()
-                userReadingStatesJob?.cancel()
-                userClubMembershipsJob?.cancel()
-                userBookRatingsJob?.cancel()
-                userBookListsJob?.cancel()
-                clubSyncJob?.cancel()
-                readerSyncJobsByBookId.values.forEach { it.cancel() }
-                readerSyncJobsByBookId.clear()
-                observedClubId = null
-                hasLoadedClubMemberships = false
-                legacyMigrationAttemptedKeys.clear()
-                handlingRemovedClubId = null
-                lastSyncedMembershipSnapshotKey = null
-                lastSyncedPublicProfileKey = null
+                betaAccessJob?.cancel()
+                cancelAuthenticatedDataJobs()
+                approvedBetaUid = null
+                activeAuthUid = firebaseUser?.uid
 
                 if (firebaseUser == null) {
                     clubController.closeThoughtComments()
@@ -290,22 +308,131 @@ class HipatiaSessionViewModel(
                             activePublicProfile = null,
                             isLoadingPublicProfile = false,
                             isUploadingAvatar = false,
-                            profileBadges = emptyList()
+                            profileBadges = emptyList(),
+                            betaAccessStatus = BetaAccessStatus.LOADING,
+                            betaAccessEmail = "",
+                            betaAccessDisplayName = "",
+                            isRequestingBetaAccess = false
                         )
                     }
                 } else {
-                    startObservingUserProfile(
+                    startObservingBetaAccess(
                         uid = firebaseUser.uid,
                         fallbackName = firebaseUser.displayName ?: "Lector",
                         fallbackEmail = firebaseUser.email ?: ""
                     )
-                    startObservingUserReadingStates(uid = firebaseUser.uid)
-                    startObservingUserClubMemberships(uid = firebaseUser.uid)
-                    startObservingUserBookRatings(uid = firebaseUser.uid)
-                    startObservingUserBookLists(uid = firebaseUser.uid)
                 }
             }
         }
+    }
+
+    private fun startObservingBetaAccess(
+        uid: String,
+        fallbackName: String,
+        fallbackEmail: String
+    ) {
+        betaAccessJob?.cancel()
+        _uiState.update {
+            it.copy(
+                betaAccessStatus = BetaAccessStatus.LOADING,
+                betaAccessEmail = fallbackEmail,
+                betaAccessDisplayName = fallbackName,
+                errorMessage = null
+            )
+        }
+        betaAccessJob = viewModelScope.launch {
+            syncRepository.observeBetaAccess(uid).collectLatest { observation ->
+                when (observation) {
+                    is BetaAccessObservation.Error -> {
+                        cancelAuthenticatedDataJobs()
+                        approvedBetaUid = null
+                        _uiState.update {
+                            it.copy(
+                                stage = SessionStage.NEEDS_BETA_ACCESS,
+                                betaAccessStatus = BetaAccessStatus.ERROR,
+                                isBusy = false
+                            )
+                        }
+                    }
+                    is BetaAccessObservation.Loaded -> {
+                        val doc = observation.document
+                        val status = BetaAccessRules.resolveBetaAccessStatus(
+                            rawStatus = doc?.status,
+                            hasDocument = doc != null
+                        )
+                        if (status == BetaAccessStatus.APPROVED) {
+                            _uiState.update {
+                                it.copy(
+                                    betaAccessStatus = BetaAccessStatus.APPROVED,
+                                    isRequestingBetaAccess = false,
+                                    errorMessage = null
+                                )
+                            }
+                            if (approvedBetaUid != uid) {
+                                approvedBetaUid = uid
+                                startObservingUserProfile(
+                                    uid = uid,
+                                    fallbackName = fallbackName,
+                                    fallbackEmail = fallbackEmail
+                                )
+                                startObservingUserReadingStates(uid = uid)
+                                startObservingUserClubMemberships(uid = uid)
+                                startObservingUserBookRatings(uid = uid)
+                                startObservingUserBookLists(uid = uid)
+                            }
+                        } else {
+                            cancelAuthenticatedDataJobs()
+                            approvedBetaUid = null
+                            _uiState.update {
+                                it.copy(
+                                    stage = SessionStage.NEEDS_BETA_ACCESS,
+                                    betaAccessStatus = status,
+                                    isBusy = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun requestBetaAccess() {
+        val current = _uiState.value
+        if (current.isRequestingBetaAccess) return
+        val uid = activeAuthUid ?: return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRequestingBetaAccess = true, errorMessage = null) }
+            val result = syncRepository.requestBetaAccess(
+                uid = uid,
+                email = current.betaAccessEmail,
+                displayName = current.betaAccessDisplayName
+            )
+            result.fold(
+                onSuccess = {
+                    _uiState.update { it.copy(isRequestingBetaAccess = false) }
+                },
+                onFailure = {
+                    _uiState.update {
+                        it.copy(
+                            isRequestingBetaAccess = false,
+                            errorMessage = "No se pudo enviar la solicitud. Comprueba tu conexión e inténtalo de nuevo."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun retryBetaAccessCheck() {
+        val uid = activeAuthUid ?: return
+        val current = _uiState.value
+        startObservingBetaAccess(
+            uid = uid,
+            fallbackName = current.betaAccessDisplayName.ifBlank { "Lector" },
+            fallbackEmail = current.betaAccessEmail
+        )
     }
 
     private fun startObservingUserProfile(
