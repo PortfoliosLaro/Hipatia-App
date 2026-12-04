@@ -739,7 +739,8 @@ data class UserReadingStateDocument(
         pageMargins = if (pageMargins > 0f) pageMargins.coerceIn(0.25f, 3.0f) else 1.0f,
         publisherStyles = publisherStyles,
         scrollMode = scrollMode,
-        textAlign = textAlign.ifBlank { "JUSTIFY" }
+        textAlign = textAlign.ifBlank { "JUSTIFY" },
+        updatedAtMs = updatedAtMs.coerceAtLeast(0L)
     )
 
     companion object {
@@ -761,7 +762,7 @@ data class UserReadingStateDocument(
             bookCoverUrl = state.bookCoverUrl,
             bookSourceLabel = state.bookSourceLabel,
             bookMirrorUrls = state.bookMirrorUrls,
-            updatedAtMs = System.currentTimeMillis(),
+            updatedAtMs = state.updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
             readiumLocatorJson = state.readiumLocatorJson?.takeIf { it.isNotBlank() },
             fontScale = state.fontScale,
             fontFamilyKey = state.fontFamilyKey,

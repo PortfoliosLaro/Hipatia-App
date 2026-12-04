@@ -47,6 +47,7 @@ import com.uncamporojo.hipatia.domain.library.BookListRules
 import com.uncamporojo.hipatia.domain.library.BookRatingKey
 import com.uncamporojo.hipatia.domain.library.LibrarySanitizer
 import com.uncamporojo.hipatia.ui.components.BookDetailSheet
+import com.uncamporojo.hipatia.ui.components.ManualProgressDialog
 import com.uncamporojo.hipatia.ui.components.BookListPickerSheet
 import com.uncamporojo.hipatia.ui.components.ClubSwitcherSheet
 import com.uncamporojo.hipatia.ui.components.HipatiaBottomBar
@@ -311,6 +312,7 @@ fun HipatiaAppRoot(
                 onOpenReaderForBook = sessionViewModel::openReaderForBook,
                 onCloseReader = sessionViewModel::closeReader,
                 onReaderStateUpdated = sessionViewModel::onReaderStateUpdated,
+                onUpdateManualReadingProgress = sessionViewModel::updateManualReadingProgress,
                 onShareHighlightToClub = sessionViewModel::shareHighlightToClub,
                 onPostInfoMessage = sessionViewModel::postInfoMessage,
                 onClearMessages = sessionViewModel::clearMessages,
@@ -404,6 +406,7 @@ fun HipatiaAppShell(
     onOpenReaderForBook: (BookUiModel) -> Unit = {},
     onCloseReader: () -> Unit = {},
     onReaderStateUpdated: (ReaderBookState) -> Unit = {},
+    onUpdateManualReadingProgress: (BookUiModel, Int, Int) -> Unit = { _, _, _ -> },
     onShareHighlightToClub: (String, KindleHighlightQuote) -> Unit = { _, _ -> },
     onPostInfoMessage: (String) -> Unit = {},
     onClearMessages: () -> Unit = {},
@@ -451,6 +454,7 @@ fun HipatiaAppShell(
     var bookForListPicker by remember { mutableStateOf<BookUiModel?>(null) }
     var isEnrichingSelectedBook by remember { mutableStateOf(false) }
     var pendingDeleteLocalBook by remember { mutableStateOf<BookUiModel?>(null) }
+    var manualProgressTargetBook by remember { mutableStateOf<BookUiModel?>(null) }
 
     val onToggleFutureReads: (BookUiModel) -> Unit = { book ->
         clubActions.onToggleBookInList(BookListRules.DEFAULT_FUTURE_READS_ID, book)
@@ -1031,6 +1035,7 @@ fun HipatiaAppShell(
                     },
                     onBookClick = { book -> selectedBookForDetail = book },
                     onOpenReaderClick = { book -> triggerDownloadBook(book, true, false, false) },
+                    onUpdateManualProgressClick = { book -> manualProgressTargetBook = book },
                     onJoinOrCreateClubClick = onOpenClubOnboarding
                 )
             }
@@ -1512,7 +1517,32 @@ fun HipatiaAppShell(
             onSetAsClubCurrentBook = { target ->
                 clubActions.onSetClubCurrentBook(target, "", true)
             },
+            onUpdateManualProgress = { target -> manualProgressTargetBook = target },
             onDismiss = { selectedBookForDetail = null }
+        )
+    }
+
+    manualProgressTargetBook?.let { targetBook ->
+        ManualProgressDialog(
+            book = targetBook,
+            readerState = sessionState.readerStatesByBookId[targetBook.id],
+            onConfirm = { page, totalPages ->
+                onUpdateManualReadingProgress(
+                    targetBook,
+                    page,
+                    totalPages
+                )
+                val updatedFraction = com.uncamporojo.hipatia.domain.library.ManualReadingProgressRules
+                    .pageToProgressFraction(page, totalPages)
+                if (selectedBookForDetail?.id == targetBook.id) {
+                    selectedBookForDetail = selectedBookForDetail?.copy(
+                        personalProgressFraction = updatedFraction,
+                        pages = if ((selectedBookForDetail?.pages ?: 0) > 0) selectedBookForDetail!!.pages else totalPages
+                    )
+                }
+                manualProgressTargetBook = null
+            },
+            onDismiss = { manualProgressTargetBook = null }
         )
     }
 
