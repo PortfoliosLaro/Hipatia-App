@@ -10,6 +10,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
+import com.google.firebase.FirebaseApp
+import com.google.firebase.appcheck.AppCheckProviderFactory
+import com.google.firebase.appcheck.FirebaseAppCheck
+import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
 import com.uncamporojo.hipatia.data.local.HipatiaPreferencesManager
 import com.uncamporojo.hipatia.data.network.HipatiaHttpClient
 import com.uncamporojo.hipatia.ui.HipatiaAppRoot
@@ -21,6 +25,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        installFirebaseAppCheck()
         HipatiaHttpClient.init(applicationContext)
         com.uncamporojo.hipatia.data.network.BackgroundChallengeSolver.init(applicationContext)
         com.uncamporojo.hipatia.data.network.BackgroundChallengeSolver.attachHostActivity(this)
@@ -38,6 +43,19 @@ class MainActivity : FragmentActivity() {
                     }
                 )
             }
+        }
+    }
+
+    private fun installFirebaseAppCheck() {
+        runCatching {
+            FirebaseApp.initializeApp(applicationContext)
+            val factory: AppCheckProviderFactory = if (BuildConfig.DEBUG) {
+                val clazz = Class.forName("com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory")
+                clazz.getMethod("getInstance").invoke(null) as AppCheckProviderFactory
+            } else {
+                PlayIntegrityAppCheckProviderFactory.getInstance()
+            }
+            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(factory)
         }
     }
 

@@ -888,9 +888,10 @@ service cloud.firestore {
 
     // Clubs de lectura y subcolecciones sincronizadas
     match /clubs/{clubId} {
-      // `get` permite leer el club al canjear un código en `joinClubByInviteCode` antes de crear el doc de miembro;
-      // `list` está bloqueado para impedir descubrir clubes privados.
-      allow get: if isSignedIn();
+      // `get` restringido a miembros del club para evitar que usuarios autenticados que conozcan/adivinen
+      // un `clubId` lean metadatos privados (incluido `inviteCode`); `list` está bloqueado para impedir
+      // descubrir clubes privados.
+      allow get: if isSignedIn() && isClubMember(clubId);
       allow list: if false;
 
       allow create: if isSignedIn() &&

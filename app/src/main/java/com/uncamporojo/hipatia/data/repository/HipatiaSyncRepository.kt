@@ -472,7 +472,7 @@ class HipatiaSyncRepository(
         val userRef = userDocRef(user.uid)
 
         return runCatchingResult {
-            firestore.runTransaction { tx ->
+            val joinedClubName = firestore.runTransaction { tx ->
                 val inviteSnap = tx.get(inviteRef)
                 val isInviteActive = inviteSnap.getBoolean("isActive") ?: inviteSnap.getBoolean("active")
                 if (!inviteSnap.exists() || isInviteActive == false) {
@@ -481,16 +481,10 @@ class HipatiaSyncRepository(
 
                 val clubId = inviteSnap.getString("clubId")
                     ?: throw IllegalStateException("El código de invitación no apunta a un club válido.")
+                val inviteClubName = inviteSnap.getString("clubName").orEmpty().ifBlank { "Club Hipatia" }
                 val clubRef = clubDocRef(clubId)
                 val memberRef = clubRef.collection("members").document(user.uid)
                 val membershipRef = userRef.collection("club_memberships").document(clubId)
-
-                val clubSnap = tx.get(clubRef)
-                val clubDoc = clubSnap.toObject(ClubDocument::class.java)
-                    ?: throw IllegalStateException("No se encontró la información del club.")
-                if (clubDoc.isArchived) {
-                    throw IllegalStateException("Este club ha sido archivado y no admite nuevos miembros.")
-                }
 
                 val existingMemberSnap = tx.get(memberRef)
                 val assignedRole = if (existingMemberSnap.exists()) {
@@ -508,9 +502,9 @@ class HipatiaSyncRepository(
                 )
 
                 val membershipDoc = UserClubMembershipDocument(
-                    clubId = clubDoc.id,
-                    clubName = clubDoc.name.take(100),
-                    inviteCode = clubDoc.inviteCode.take(32),
+                    clubId = clubId,
+                    clubName = inviteClubName.take(100),
+                    inviteCode = code.take(32),
                     role = assignedRole
                 )
 
@@ -526,14 +520,28 @@ class HipatiaSyncRepository(
 
                 tx.set(memberRef, memberDoc, SetOptions.merge())
                 tx.set(membershipRef, membershipDoc)
+                val minimalClub = ClubDocument(
+                    id = clubId,
+                    name = inviteClubName.take(100),
+                    inviteCode = code.take(32)
+                )
                 tx.update(
                     userRef,
-                    buildUserActiveClubFields(clubDoc, assignedRole) +
+                    buildUserActiveClubFields(minimalClub, assignedRole) +
                         mapOf("hasCompletedClubOnboarding" to true)
                 )
 
-                clubDoc
+                clubId to inviteClubName
             }.await()
+
+            val (clubId, fallbackName) = joinedClubName
+            val clubSnap = runCatching { clubDocRef(clubId).get().await() }.getOrNull()
+            clubSnap?.toObject(ClubDocument::class.java)
+                ?: ClubDocument(
+                    id = clubId,
+                    name = fallbackName,
+                    inviteCode = code.take(32)
+                )
         }
     }
 
