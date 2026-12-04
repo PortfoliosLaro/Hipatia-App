@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Classical 4-point editorial star above an open book -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M12,2L13.1,4.4L15.5,5.5L13.1,6.6L12,9L10.9,6.6L8.5,5.5L10.9,4.4Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M3,8.5C5.8,7.8 9,8.2 11.2,9.8L11.2,20.2C9,18.8 5.8,18.5 3,19.2Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M21,8.5C18.2,7.8 15,8.2 12.8,9.8L12.8,20.2C15,18.8 18.2,18.5 21,19.2Z" />
+</vector>

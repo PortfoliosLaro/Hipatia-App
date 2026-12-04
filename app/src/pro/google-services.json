@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "313161624052",
+    "project_id": "hipatia-club-lectura",
+    "storage_bucket": "hipatia-club-lectura.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:313161624052:android:320a40a0782cc97326f1a1",
+        "android_client_info": {
+          "package_name": "com.uncamporojo.hipatia"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "313161624052-u97tp6sf3gu70q6knj19tms7ndu8ahit.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.uncamporojo.hipatia",
+            "certificate_hash": "969b9e777dc1e68a5b2235e7b5f18a485227cab4"
+          }
+        },
+        {
+          "client_id": "313161624052-g0s8h7qo942le53ru2kh1eqhlvmn3bcm.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCAq1tMp9uFQtw0EHZ5_gvIFPe2T4KOiWQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "313161624052-g0s8h7qo942le53ru2kh1eqhlvmn3bcm.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

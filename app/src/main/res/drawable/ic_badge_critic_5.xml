@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Review bubble with 5-point star cutout -->
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M6,4L20,4C21.1,4 22,4.9 22,6L22,16C22,17.1 21.1,18 20,18L8,18L4,22L4,6C4,4.9 4.9,4 6,4ZM13,6.5L11.88,9.46L8.72,9.61L11.19,11.59L10.35,14.64L13,12.9L15.65,14.64L14.81,11.59L17.28,9.61L14.12,9.46Z" />
+</vector>
