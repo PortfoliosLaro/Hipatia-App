@@ -452,7 +452,7 @@ class ShadowCatalogRepository(
             }.getOrDefault(emptyList())
         }
 
-        fun parseAppleBooksSearchJson(jsonString: String): List<EditorialMetadataEntry> {
+        fun parseAppleBooksSearchJson(jsonString: String, defaultLanguage: String = "Español"): List<EditorialMetadataEntry> {
             if (jsonString.isBlank()) return emptyList()
             return runCatching {
                 val results = JSONObject(jsonString).optJSONArray("results") ?: return emptyList()
@@ -468,6 +468,7 @@ class ShadowCatalogRepository(
                         val cover = item.optString("artworkUrl100", "").trim()
                             .replace("100x100bb", "400x400bb")
                             .takeIf { LibrarySanitizer.isSafeHttpsUrl(it) }
+                        val detectedLang = detectSynopsisLanguage(synopsis, defaultLanguage)
                         add(
                             EditorialMetadataEntry(
                                 title = cleanTitle,
@@ -478,7 +479,7 @@ class ShadowCatalogRepository(
                                 genre = genre,
                                 coverUrl = cover,
                                 pages = 0,
-                                languageLabel = "Español",
+                                languageLabel = detectedLang,
                                 sourceLabel = "Apple Books"
                             )
                         )
@@ -609,6 +610,10 @@ class ShadowCatalogRepository(
             }
             if (matching.isEmpty()) return book
 
+            val targetLanguage = book.languageLabel.trim()
+                .takeIf { it.isNotBlank() && !it.equals("Sin especificar", ignoreCase = true) }
+            val preferredLanguage = targetLanguage ?: "Español"
+
             val bestForSynopsis = matching
                 .filter { !LibrarySanitizer.isPlaceholderSynopsis(it.synopsis, book.title) }
                 .maxByOrNull { entry ->
@@ -616,7 +621,14 @@ class ShadowCatalogRepository(
                     if (entry.sourceLabel == ZLibraryEapiClient.SOURCE_LABEL) score += 40
                     if (entry.sourceLabel == "Apple Books") score += 35
                     if (entry.sourceLabel == "Google Books") score += 30
-                    if (entry.languageLabel.equals("Español", ignoreCase = true)) score += 15
+                    val entryLang = detectSynopsisLanguage(entry.synopsis, entry.languageLabel)
+                    when {
+                        entryLang.equals(preferredLanguage, ignoreCase = true) -> score += 45
+                        targetLanguage != null &&
+                            !entryLang.equals("Sin especificar", ignoreCase = true) &&
+                            !entryLang.equals(targetLanguage, ignoreCase = true) -> score -= 45
+                        entryLang.equals("Español", ignoreCase = true) -> score += 20
+                    }
                     if (!entry.author.isNullOrBlank() && bookHasRealAuthor && authorsAreCompatible(book.author, entry.author)) {
                         score += 10
                     }
@@ -667,6 +679,45 @@ class ShadowCatalogRepository(
                     !LibrarySanitizer.isPlaceholderSynopsis(finalSynopsis, book.title) &&
                     finalPages > 0
             )
+        }
+
+        fun detectSynopsisLanguage(synopsis: String?, fallback: String): String {
+            val text = synopsis?.trim().orEmpty()
+            if (text.length < 30) return fallback
+            val tokens = Regex("""\p{L}+""").findAll(text.lowercase(Locale.ROOT)).map { it.value }.toList()
+            if (tokens.size < 6) return fallback
+            val esHits = tokens.count { it in setOf("el", "la", "los", "las", "de", "del", "que", "en", "un", "una", "por", "para", "con", "su", "sus") }
+            val enHits = tokens.count { it in setOf("the", "and", "of", "to", "in", "is", "that", "for", "with", "his", "her", "from", "this", "was") }
+            val frHits = tokens.count { it in setOf("le", "la", "les", "de", "des", "du", "un", "une", "est", "dans", "pour", "avec", "qui", "que", "sur") }
+            val deHits = tokens.count { it in setOf("der", "die", "das", "und", "in", "den", "von", "zu", "mit", "ein", "eine", "ist", "auf") }
+            val maxHits = maxOf(esHits, enHits, frHits, deHits)
+            if (maxHits < 3) return fallback
+            return when (maxHits) {
+                esHits -> "Español"
+                enHits -> "Inglés"
+                frHits -> "Francés"
+                deHits -> "Alemán"
+                else -> fallback
+            }
+        }
+
+        fun languageLabelToIsoCode(label: String): String? = when (label.trim().lowercase(Locale.ROOT)) {
+            "español", "espanol", "spanish", "es" -> "es"
+            "inglés", "ingles", "english", "en" -> "en"
+            "francés", "frances", "french", "fr" -> "fr"
+            "alemán", "aleman", "german", "de" -> "de"
+            "italiano", "italian", "it" -> "it"
+            "portugués", "portugues", "portuguese", "pt" -> "pt"
+            else -> null
+        }
+
+        fun languageLabelToAppleCountry(label: String): String = when (languageLabelToIsoCode(label)) {
+            "en" -> "us"
+            "fr" -> "fr"
+            "de" -> "de"
+            "it" -> "it"
+            "pt" -> "pt"
+            else -> "es"
         }
 
         fun parseGutendexSearchJson(jsonString: String): List<BookUiModel> {
@@ -1192,12 +1243,14 @@ class ShadowCatalogRepository(
             }
             val appleDeferred = async {
                 withTimeoutOrNull(5000L) {
-                    runCatching { fetchAppleBooksSpain(editorialQuery) }.getOrDefault(emptyList())
+                    val country = languageLabelToAppleCountry(book.languageLabel)
+                    runCatching { fetchAppleBooksByCountry(editorialQuery, country) }.getOrDefault(emptyList())
                 }.orEmpty()
             }
             val googleDeferred = async {
                 withTimeoutOrNull(5000L) {
-                    runCatching { fetchGoogleBooks(cleanTitle, cleanAuthor) }.getOrDefault(emptyList())
+                    val langRestrict = languageLabelToIsoCode(book.languageLabel)
+                    runCatching { fetchGoogleBooks(cleanTitle, cleanAuthor, langRestrict) }.getOrDefault(emptyList())
                 }.orEmpty()
             }
             val openLibraryDeferred = async {
@@ -1296,10 +1349,18 @@ class ShadowCatalogRepository(
     private fun fetchAppleBooksByCountry(query: String, country: String): List<EditorialMetadataEntry> {
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         val res = HipatiaHttpClient.executeGet("https://itunes.apple.com/search?term=$encoded&country=$country&media=ebook&limit=12", CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
-        return res.takeIf { it.statusCode in 200..299 }?.body?.let(::parseAppleBooksSearchJson).orEmpty()
+        val defaultLang = when (country.lowercase(Locale.ROOT)) {
+            "us", "gb" -> "Inglés"
+            "fr" -> "Francés"
+            "de" -> "Alemán"
+            "it" -> "Italiano"
+            "pt", "br" -> "Portugués"
+            else -> "Español"
+        }
+        return res.takeIf { it.statusCode in 200..299 }?.body?.let { parseAppleBooksSearchJson(it, defaultLang) }.orEmpty()
     }
 
-    private fun fetchGoogleBooks(title: String, author: String?): List<EditorialMetadataEntry> {
+    private fun fetchGoogleBooks(title: String, author: String?, langRestrict: String? = null): List<EditorialMetadataEntry> {
         val rawQuery = buildString {
             append("intitle:")
             append(title)
@@ -1309,8 +1370,9 @@ class ShadowCatalogRepository(
             }
         }
         val encoded = URLEncoder.encode(rawQuery, StandardCharsets.UTF_8.name())
+        val langParam = langRestrict?.takeIf { it.isNotBlank() }?.let { "&langRestrict=$it" }.orEmpty()
         val res = HipatiaHttpClient.executeGet(
-            "https://www.googleapis.com/books/v1/volumes?q=$encoded&maxResults=6",
+            "https://www.googleapis.com/books/v1/volumes?q=$encoded$langParam&maxResults=6",
             CONNECT_TIMEOUT_MS,
             READ_TIMEOUT_MS
         )

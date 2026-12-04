@@ -228,4 +228,37 @@ class BookDetailEnrichmentTest {
             cleaned
         )
     }
+
+    @Test
+    fun mergeEditorialMetadata_prefersTargetLanguageSynopsisOverForeignAppleResult() {
+        val spanishBook = BookUiModel(
+            id = "zlib_1984",
+            title = "1984",
+            author = "George Orwell",
+            genre = "Literatura General",
+            synopsis = "Edición disponible en catálogo.",
+            pages = 0,
+            availableFormats = listOf("EPUB"),
+            languageLabel = "Español"
+        )
+        val frenchApple = """{"results":[{"trackName":"1984","artistName":"George Orwell","description":"Dans une société totalitaire contrôlée par Big Brother, Winston Smith travaille pour le ministère de la Vérité.","genres":["Ficción"]}]}"""
+        val appleEntries = ShadowCatalogRepository.parseAppleBooksSearchJson(frenchApple, defaultLanguage = "Español")
+        assertEquals("Francés", appleEntries.first().languageLabel)
+
+        val spanishGoogle = ShadowCatalogRepository.EditorialMetadataEntry(
+            title = "1984",
+            normalizedTitle = ShadowCatalogRepository.normalizeForMatch("1984"),
+            author = "George Orwell",
+            normalizedAuthor = ShadowCatalogRepository.normalizeForMatch("George Orwell"),
+            synopsis = "En un futuro dominado por el Gran Hermano, Winston Smith lucha por conservar su libertad y su memoria.",
+            genre = "Distopía",
+            coverUrl = null,
+            pages = 328,
+            languageLabel = "Español",
+            sourceLabel = "Google Books"
+        )
+
+        val merged = ShadowCatalogRepository.mergeEditorialMetadata(spanishBook, appleEntries + spanishGoogle)
+        assertEquals(spanishGoogle.synopsis, merged.synopsis)
+    }
 }
