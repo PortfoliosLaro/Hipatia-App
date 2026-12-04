@@ -527,13 +527,16 @@ object ZLibraryEapiClient {
 
         for (mirror in resolveActiveMirrors()) {
             val baseUrl = mirror.trimEnd('/')
-            val response = HipatiaHttpClient.executeGet(
-                url = "$baseUrl/eapi/book/$cleanId/$cleanHash",
-                connectTimeoutMs = 4500,
-                readTimeoutMs = 6500,
-                extraHeaders = authHeaders,
-                followRedirects = false
-            )
+            val detailUrl = "$baseUrl/eapi/book/$cleanId/$cleanHash"
+            val response = executeWithDiamWallRetry(baseUrl, detailUrl) { follow ->
+                HipatiaHttpClient.executeGet(
+                    url = detailUrl,
+                    connectTimeoutMs = 4500,
+                    readTimeoutMs = 6500,
+                    extraHeaders = authHeaders,
+                    followRedirects = follow
+                )
+            }
             if (isTransportOrAntiBotFailure(response.statusCode, response.isAntiBotChallenge)) {
                 SlumCatalogueManager.recordMirrorFailure(mirror)
                 continue

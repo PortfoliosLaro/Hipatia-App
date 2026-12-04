@@ -1166,68 +1166,78 @@ class ShadowCatalogRepository(
         val editorialQuery = listOfNotNull(cleanTitle, cleanAuthor).joinToString(" ").trim()
         if (editorialQuery.isBlank()) return@withContext book
 
-        val candidates = withTimeoutOrNull(6500L) {
-            coroutineScope {
-                val zLibDeferred = async {
-                    if (zLibSession == null) return@async null
-                    val pair = book.mirrorUrls.firstNotNullOfOrNull { ZLibraryEapiClient.parseBookUri(it) }
-                        ?: return@async null
+        val candidates = coroutineScope {
+            val zLibDeferred = async {
+                if (zLibSession == null) return@async null
+                val pair = book.mirrorUrls.firstNotNullOfOrNull { ZLibraryEapiClient.parseBookUri(it) }
+                    ?: return@async null
+                withTimeoutOrNull(5500L) {
                     runCatching {
                         ZLibraryEapiClient.fetchBookDetail(pair.first, pair.second, zLibSession)
-                    }.getOrNull()?.let { detail ->
-                        EditorialMetadataEntry(
-                            title = detail.title.ifBlank { cleanTitle },
-                            normalizedTitle = normalizeForMatch(detail.title.ifBlank { cleanTitle }),
-                            author = detail.author ?: cleanAuthor,
-                            normalizedAuthor = normalizeForMatch(detail.author ?: cleanAuthor.orEmpty()),
-                            synopsis = detail.synopsis,
-                            genre = detail.genre,
-                            coverUrl = detail.coverUrl,
-                            pages = detail.pages,
-                            languageLabel = detail.languageLabel ?: book.languageLabel,
-                            sourceLabel = ZLibraryEapiClient.SOURCE_LABEL
-                        )
-                    }
-                }
-                val appleDeferred = async {
-                    runCatching { fetchAppleBooksSpain(editorialQuery) }.getOrDefault(emptyList())
-                }
-                val googleDeferred = async {
-                    runCatching { fetchGoogleBooks(cleanTitle, cleanAuthor) }.getOrDefault(emptyList())
-                }
-                val openLibraryDeferred = async {
-                    runCatching { fetchOpenLibraryEditorial(cleanTitle, cleanAuthor) }.getOrDefault(emptyList())
-                }
-
-                buildList {
-                    zLibDeferred.await()?.let(::add)
-                    addAll(appleDeferred.await())
-                    addAll(googleDeferred.await())
-                    addAll(openLibraryDeferred.await())
+                    }.getOrNull()
+                }?.let { detail ->
+                    EditorialMetadataEntry(
+                        title = detail.title.ifBlank { cleanTitle },
+                        normalizedTitle = normalizeForMatch(detail.title.ifBlank { cleanTitle }),
+                        author = detail.author ?: cleanAuthor,
+                        normalizedAuthor = normalizeForMatch(detail.author ?: cleanAuthor.orEmpty()),
+                        synopsis = detail.synopsis,
+                        genre = detail.genre,
+                        coverUrl = detail.coverUrl,
+                        pages = detail.pages,
+                        languageLabel = detail.languageLabel ?: book.languageLabel,
+                        sourceLabel = ZLibraryEapiClient.SOURCE_LABEL
+                    )
                 }
             }
-        }.orEmpty()
+            val appleDeferred = async {
+                withTimeoutOrNull(5000L) {
+                    runCatching { fetchAppleBooksSpain(editorialQuery) }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val googleDeferred = async {
+                withTimeoutOrNull(5000L) {
+                    runCatching { fetchGoogleBooks(cleanTitle, cleanAuthor) }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val openLibraryDeferred = async {
+                withTimeoutOrNull(5500L) {
+                    runCatching { fetchOpenLibraryEditorial(cleanTitle, cleanAuthor) }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+
+            buildList {
+                zLibDeferred.await()?.let(::add)
+                addAll(appleDeferred.await())
+                addAll(googleDeferred.await())
+                addAll(openLibraryDeferred.await())
+            }
+        }
 
         val firstPassMerged = mergeEditorialMetadata(book, candidates)
         val enriched = if (LibrarySanitizer.isPlaceholderSynopsis(firstPassMerged.synopsis, firstPassMerged.title)) {
-            val fallbackCandidates = withTimeoutOrNull(4500L) {
-                coroutineScope {
-                    val googleBroad = async {
+            val fallbackCandidates = coroutineScope {
+                val googleBroad = async {
+                    withTimeoutOrNull(4000L) {
                         runCatching { fetchGoogleBooks(cleanTitle, null) }.getOrDefault(emptyList())
-                    }
-                    val appleUs = async {
-                        runCatching { fetchAppleBooksByCountry(cleanTitle, "us") }.getOrDefault(emptyList())
-                    }
-                    val openLibraryBroad = async {
-                        if (!cleanAuthor.isNullOrBlank()) {
-                            runCatching { fetchOpenLibraryEditorial(cleanTitle, null) }.getOrDefault(emptyList())
-                        } else {
-                            emptyList()
-                        }
-                    }
-                    googleBroad.await() + appleUs.await() + openLibraryBroad.await()
+                    }.orEmpty()
                 }
-            }.orEmpty()
+                val appleUs = async {
+                    withTimeoutOrNull(4000L) {
+                        runCatching { fetchAppleBooksByCountry(cleanTitle, "us") }.getOrDefault(emptyList())
+                    }.orEmpty()
+                }
+                val openLibraryBroad = async {
+                    if (!cleanAuthor.isNullOrBlank()) {
+                        withTimeoutOrNull(4000L) {
+                            runCatching { fetchOpenLibraryEditorial(cleanTitle, null) }.getOrDefault(emptyList())
+                        }.orEmpty()
+                    } else {
+                        emptyList()
+                    }
+                }
+                googleBroad.await() + appleUs.await() + openLibraryBroad.await()
+            }
             mergeEditorialMetadata(firstPassMerged, candidates + fallbackCandidates)
         } else {
             firstPassMerged
