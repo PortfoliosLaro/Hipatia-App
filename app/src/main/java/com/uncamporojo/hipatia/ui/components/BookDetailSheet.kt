@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -148,8 +149,11 @@ fun BookDetailSheet(
     val isPrivileged = currentClubRole == ClubRole.ADMIN || currentClubRole == ClubRole.SUPERVISOR
     val membersByUid = remember(clubMembers) { clubMembers.associateBy { it.uid } }
 
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
     HipatiaModalSheet(
-        onDismissRequest = onDismiss
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
     ) {
         Column(
             modifier = Modifier
