@@ -5,6 +5,8 @@
 - **Versión actual:** `0.1.3-beta`
 - **Requisitos:** Android 8.1 o superior
 
+> **Beta privada:** Hipatia se encuentra actualmente en fase de **Beta privada**. Tras crear tu cuenta o iniciar sesión, la aplicación te mostrará una pantalla para pulsar **«Solicitar acceso»**; en cuanto tu solicitud sea aprobada, entrarás automáticamente.
+
 ---
 
 ## Descarga e instalación
@@ -19,7 +21,7 @@ En la sección de **Releases** encontrarás varios archivos APK según el proces
 | **`x86_64`** | Emuladores de PC y tablets o dispositivos con procesador Intel/AMD de 64 bits. |
 | **`x86`** | Emuladores o dispositivos antiguos con procesador Intel/AMD de 32 bits. |
 
-> **Nota de instalación:** Al instalar una aplicación descargada fuera de Google Play, Android te pedirá activar la opción *«Permitir instalar aplicaciones desconocidas»* para tu navegador o gestor de archivos.
+> **Nota de instalación y actualizaciones:** Al instalar una aplicación descargada fuera de Google Play, Android te pedirá activar la opción *«Permitir instalar aplicaciones desconocidas»* para tu navegador o gestor de archivos. Una vez instalada, Hipatia comprobará automáticamente al abrirse si existe una nueva versión en GitHub Releases para descargarla e instalarla desde la propia app.
 
 ---
 
@@ -30,7 +32,10 @@ Al abrir Hipatia por primera vez podrás elegir entre:
 - **Entrar con Google:** inicia sesión con tu cuenta de Google en un toque. Si es tu primera vez, solo tendrás que confirmar tu nombre y elegir un alias único (`@usuario`).
 - **Correo electrónico y contraseña:** regístrate indicando tu nombre, un alias único (de 3 a 20 caracteres, sin espacios), tu correo y una contraseña. Si ya tienes cuenta, inicia sesión directamente o utiliza la opción de recuperación de contraseña si la olvidas.
 
-### 2. Unirse a un club o crear uno nuevo
+### 2. Solicitar acceso a la Beta privada
+Si tu cuenta aún no está autorizada, verás la pantalla de **Beta privada**: pulsa **«Solicitar acceso»** y espera a que tu solicitud sea aprobada. La aplicación se desbloqueará automáticamente en cuanto quede aprobada.
+
+### 3. Unirse a un club o crear uno nuevo
 Tras iniciar sesión puedes empezar tu experiencia en comunidad o explorar la app por tu cuenta:
 - **Unirme con código:** introduce el código de invitación privado que te haya compartido la persona que administra el club (por ejemplo, `CLUB-ABC123`). Entrarás automáticamente con rol de **Miembro**.
 - **Crear un club:** elige un nombre y una descripción opcional. Hipatia generará un código de invitación privado que podrás compartir con tu grupo, y pasarás a ser **Administrador** del club (pudiendo nombrar **Supervisores** o traspasar la administración más adelante).
