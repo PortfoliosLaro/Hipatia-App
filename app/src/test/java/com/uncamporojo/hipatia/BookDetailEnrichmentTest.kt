@@ -260,5 +260,24 @@ class BookDetailEnrichmentTest {
 
         val merged = ShadowCatalogRepository.mergeEditorialMetadata(spanishBook, appleEntries + spanishGoogle)
         assertEquals(spanishGoogle.synopsis, merged.synopsis)
+
+        val italianZLib = ShadowCatalogRepository.EditorialMetadataEntry(
+            title = "1984",
+            normalizedTitle = ShadowCatalogRepository.normalizeForMatch("1984"),
+            author = "George Orwell",
+            normalizedAuthor = ShadowCatalogRepository.normalizeForMatch("George Orwell"),
+            synopsis = "1984, Londra è buia e devastata. In seguito a una Rivoluzione politica e militare il mondo è diviso.",
+            genre = "Clásicos",
+            coverUrl = null,
+            pages = 328,
+            languageLabel = ShadowCatalogRepository.detectSynopsisLanguage(
+                "1984, Londra è buia e devastata. In seguito a una Rivoluzione politica e militare il mondo è diviso.",
+                "Español"
+            ),
+            sourceLabel = ZLibraryEapiClient.SOURCE_LABEL
+        )
+        assertEquals("Italiano", italianZLib.languageLabel)
+        val mergedOverItalian = ShadowCatalogRepository.mergeEditorialMetadata(spanishBook, listOf(italianZLib, spanishGoogle))
+        assertEquals(spanishGoogle.synopsis, mergedOverItalian.synopsis)
     }
 }

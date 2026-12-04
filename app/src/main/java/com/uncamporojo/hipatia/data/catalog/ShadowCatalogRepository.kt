@@ -686,16 +686,20 @@ class ShadowCatalogRepository(
             if (text.length < 30) return fallback
             val tokens = Regex("""\p{L}+""").findAll(text.lowercase(Locale.ROOT)).map { it.value }.toList()
             if (tokens.size < 6) return fallback
-            val esHits = tokens.count { it in setOf("el", "la", "los", "las", "de", "del", "que", "en", "un", "una", "por", "para", "con", "su", "sus") }
+            val esHits = tokens.count { it in setOf("el", "los", "las", "del", "que", "en", "por", "para", "con", "su", "sus", "como", "más", "pero") }
             val enHits = tokens.count { it in setOf("the", "and", "of", "to", "in", "is", "that", "for", "with", "his", "her", "from", "this", "was") }
-            val frHits = tokens.count { it in setOf("le", "la", "les", "de", "des", "du", "un", "une", "est", "dans", "pour", "avec", "qui", "que", "sur") }
-            val deHits = tokens.count { it in setOf("der", "die", "das", "und", "in", "den", "von", "zu", "mit", "ein", "eine", "ist", "auf") }
-            val maxHits = maxOf(esHits, enHits, frHits, deHits)
-            if (maxHits < 3) return fallback
+            val frHits = tokens.count { it in setOf("le", "les", "des", "du", "est", "dans", "pour", "avec", "qui", "que", "sur", "une", "pas", "sont") }
+            val itHits = tokens.count { it in setOf("è", "che", "il", "lo", "gli", "del", "della", "nel", "nella", "per", "con", "non", "sono", "più", "seguito", "cui") }
+            val ptHits = tokens.count { it in setOf("não", "uma", "para", "com", "dos", "das", "por", "como", "mais", "seu", "sua", "entre", "sobre") }
+            val deHits = tokens.count { it in setOf("der", "die", "das", "und", "den", "von", "zu", "mit", "ein", "eine", "ist", "auf") }
+            val maxHits = maxOf(esHits, enHits, frHits, itHits, ptHits, deHits)
+            if (maxHits < 2) return fallback
             return when (maxHits) {
                 esHits -> "Español"
                 enHits -> "Inglés"
                 frHits -> "Francés"
+                itHits -> "Italiano"
+                ptHits -> "Portugués"
                 deHits -> "Alemán"
                 else -> fallback
             }
@@ -1236,7 +1240,10 @@ class ShadowCatalogRepository(
                         genre = detail.genre,
                         coverUrl = detail.coverUrl,
                         pages = detail.pages,
-                        languageLabel = detail.languageLabel ?: book.languageLabel,
+                        languageLabel = detectSynopsisLanguage(
+                            detail.synopsis,
+                            detail.languageLabel ?: book.languageLabel
+                        ),
                         sourceLabel = ZLibraryEapiClient.SOURCE_LABEL
                     )
                 }
