@@ -18,6 +18,7 @@ import com.uncamporojo.hipatia.data.model.UserDocument
 import com.uncamporojo.hipatia.data.repository.HipatiaAuthRepository
 import com.uncamporojo.hipatia.data.repository.HipatiaSyncRepository
 import com.uncamporojo.hipatia.domain.library.BookRatingKey
+import com.uncamporojo.hipatia.domain.library.LibrarySanitizer
 import com.uncamporojo.hipatia.domain.profile.ProfileBadgeSpec
 import com.uncamporojo.hipatia.domain.profile.ProfileBadgesEngine
 import com.uncamporojo.hipatia.ui.mock.HipatiaMockData
@@ -42,7 +43,9 @@ import com.uncamporojo.hipatia.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -205,6 +208,7 @@ class HipatiaSessionViewModel(
     private var lastSyncedMembershipSnapshotKey: String? = null
     private var lastSyncedPublicProfileKey: String? = null
     private var catalogSearchJob: Job? = null
+    private var catalogCardEnrichmentJob: Job? = null
     private var suggestionsJob: Job? = null
     private var nextPageJob: Job? = null
     private var trendingLoadJob: Job? = null
@@ -1664,6 +1668,7 @@ class HipatiaSessionViewModel(
                         }
                     )
                 }
+                scheduleBackgroundCatalogCardEnrichment(results, queryTextSnapshot)
             } catch (ex: WebVerificationRequiredException) {
                 _uiState.update { state ->
                     if (state.catalogSearchQuery.trim() != queryTextSnapshot) return@update state
@@ -1745,6 +1750,30 @@ class HipatiaSessionViewModel(
                 userRating = userRating,
                 userReviewNote = userReviewNote
             )
+        }
+    }
+
+    private fun scheduleBackgroundCatalogCardEnrichment(
+        books: List<BookUiModel>,
+        queryTextSnapshot: String
+    ) {
+        catalogCardEnrichmentJob?.cancel()
+        val targets = books
+            .filter { LibrarySanitizer.isPlaceholderSynopsis(it.synopsis, it.title) }
+            .take(8)
+        if (targets.isEmpty()) return
+
+        catalogCardEnrichmentJob = viewModelScope.launch {
+            targets.chunked(4).forEach { batch ->
+                if (!isActive || _uiState.value.catalogSearchQuery.trim() != queryTextSnapshot) return@launch
+                coroutineScope {
+                    batch.forEach { book ->
+                        launch {
+                            runCatching { enrichBookDetail(book) }
+                        }
+                    }
+                }
+            }
         }
     }
 
