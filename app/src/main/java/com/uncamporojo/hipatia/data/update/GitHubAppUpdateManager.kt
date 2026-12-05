@@ -22,12 +22,12 @@ import java.io.IOException
 
 /**
  * Gestor de comprobación, descarga e instalación de actualizaciones de Hipatia
- * publicadas en GitHub Releases (`PortfoliosLaro/Hipatia-App`).
+ * publicadas en GitHub Releases (`PortfoliosLaro/hipatia`).
  */
 object GitHubAppUpdateManager {
 
     private const val RELEASES_API_URL =
-        "https://api.github.com/repos/PortfoliosLaro/Hipatia-App/releases?per_page=10"
+        "https://api.github.com/repos/PortfoliosLaro/hipatia/releases?per_page=10"
     private const val UPDATES_DIR_NAME = "updates"
     private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 
