@@ -12,8 +12,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -27,7 +27,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.uncamporojo.hipatia.domain.update.AppReleaseInfo
@@ -119,7 +126,7 @@ fun AppUpdateDialog(
                     } else {
                         Button(onClick = { onOpenInBrowser(state.release.htmlUrl) }) {
                             Icon(
-                                imageVector = Icons.Outlined.OpenInNew,
+                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -213,13 +220,10 @@ private fun AvailableContent(release: AppReleaseInfo) {
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 220.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = notes,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            MarkdownReleaseNotes(notes = notes)
         }
     }
 }
@@ -300,3 +304,110 @@ private fun formatMegabytes(bytes: Long): String {
     val mb = bytes.toDouble() / (1024.0 * 1024.0)
     return String.format(Locale.getDefault(), "%.1f MB", mb)
 }
+
+@Composable
+private fun MarkdownReleaseNotes(notes: String) {
+    val codeBg = MaterialTheme.colorScheme.surfaceVariant
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val lines = notes.replace("\r\n", "\n").lines()
+
+    lines.forEach { rawLine ->
+        val line = rawLine.trim()
+        when {
+            line.isEmpty() -> Spacer(modifier = Modifier.size(2.dp))
+            line.startsWith("#") -> {
+                val heading = line.dropWhile { it == '#' }.trim()
+                if (heading.isNotEmpty()) {
+                    Text(
+                        text = buildInlineMarkdown(heading, codeBg, primaryColor),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            line.startsWith("- ") || line.startsWith("* ") -> {
+                val bulletText = line.substring(2).trim()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "•",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryColor
+                    )
+                    Text(
+                        text = buildInlineMarkdown(bulletText, codeBg, primaryColor),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            else -> {
+                Text(
+                    text = buildInlineMarkdown(line, codeBg, primaryColor),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+private fun buildInlineMarkdown(
+    text: String,
+    codeBg: Color,
+    primaryColor: Color
+): AnnotatedString = buildAnnotatedString {
+    val cleaned = MARKDOWN_LINK_REGEX.replace(text) { it.groupValues[1] }
+    var i = 0
+    while (i < cleaned.length) {
+        when {
+            cleaned.startsWith("**", i) -> {
+                val end = cleaned.indexOf("**", i + 2)
+                if (end > i + 2) {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = primaryColor)) {
+                        append(cleaned.substring(i + 2, end))
+                    }
+                    i = end + 2
+                } else {
+                    append(cleaned[i])
+                    i++
+                }
+            }
+            cleaned[i] == '`' -> {
+                val end = cleaned.indexOf('`', i + 1)
+                if (end > i + 1) {
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) {
+                        append(cleaned.substring(i + 1, end))
+                    }
+                    i = end + 1
+                } else {
+                    append(cleaned[i])
+                    i++
+                }
+            }
+            cleaned[i] == '*' -> {
+                val end = cleaned.indexOf('*', i + 1)
+                if (end > i + 1) {
+                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                        append(cleaned.substring(i + 1, end))
+                    }
+                    i = end + 1
+                } else {
+                    append(cleaned[i])
+                    i++
+                }
+            }
+            else -> {
+                append(cleaned[i])
+                i++
+            }
+        }
+    }
+}
+
+private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)]\(([^)]+)\)""")

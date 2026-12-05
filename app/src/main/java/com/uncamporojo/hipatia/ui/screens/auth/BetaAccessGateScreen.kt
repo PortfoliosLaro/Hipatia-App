@@ -1,6 +1,7 @@
 package com.uncamporojo.hipatia.ui.screens.auth
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,8 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
@@ -30,11 +33,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.uncamporojo.hipatia.R
 import com.uncamporojo.hipatia.domain.auth.BetaAccessStatus
 import com.uncamporojo.hipatia.ui.components.HipatiaCard
+import com.uncamporojo.hipatia.ui.theme.HipatiaTextSpacing
 
 /**
  * Pantalla de control para la Beta privada de Hipatia.
@@ -52,24 +59,62 @@ fun BetaAccessGateScreen(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 32.dp),
-        contentAlignment = Alignment.Center
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .fillMaxSize()
+                .systemBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.Center
         ) {
-            HipatiaCard(modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                modifier = Modifier.size(68.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_hipatia_logo),
+                        contentDescription = "Logotipo de Hipatia",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "Hipatia",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(HipatiaTextSpacing.titleToDescription))
+            Text(
+                text = "Acceso a Beta privada",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            HipatiaCard(
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     val icon = when (status) {
                         BetaAccessStatus.PENDING -> Icons.Outlined.HourglassEmpty
@@ -77,27 +122,39 @@ fun BetaAccessGateScreen(
                         BetaAccessStatus.ERROR -> Icons.Outlined.CloudOff
                         else -> Icons.Outlined.LockPerson
                     }
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (status == BetaAccessStatus.REJECTED) {
-                            MaterialTheme.colorScheme.error
+                    Surface(
+                        shape = CircleShape,
+                        color = if (status == BetaAccessStatus.REJECTED) {
+                            MaterialTheme.colorScheme.errorContainer
                         } else {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                         },
-                        modifier = Modifier.size(44.dp)
-                    )
+                        modifier = Modifier.size(56.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (status == BetaAccessStatus.REJECTED) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
 
                     val title = when (status) {
                         BetaAccessStatus.PENDING -> "Solicitud enviada"
                         BetaAccessStatus.REJECTED -> "Acceso no autorizado"
                         BetaAccessStatus.ERROR -> "No se pudo comprobar tu acceso"
                         BetaAccessStatus.LOADING -> "Comprobando acceso…"
-                        else -> "Beta privada de Hipatia"
+                        else -> "Solicita acceso para continuar"
                     }
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center
                     )
@@ -106,12 +163,18 @@ fun BetaAccessGateScreen(
                         .filter { it.isNotEmpty() }
                         .joinToString(" · ")
                     if (accountLabel.isNotEmpty()) {
-                        Text(
-                            text = accountLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                        ) {
+                            Text(
+                                text = accountLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                        }
                     }
 
                     val description = when (status) {
@@ -124,7 +187,7 @@ fun BetaAccessGateScreen(
                         BetaAccessStatus.LOADING ->
                             "Estamos verificando el estado de tu invitación."
                         else ->
-                            "Hipatia se encuentra en fase de Beta privada. Envía una solicitud para que podamos aprobar tu cuenta."
+                            "Esta versión está limitada a usuarios autorizados. Envía una solicitud para que podamos activar tu cuenta."
                     }
                     Text(
                         text = description,
