@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.Remove
@@ -51,6 +52,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -109,6 +111,7 @@ fun BookDetailSheet(
     onToggleFutureReads: (BookUiModel) -> Unit = {},
     onOpenBookListPicker: (BookUiModel) -> Unit = {},
     onSetAsClubCurrentBook: (BookUiModel) -> Unit = {},
+    onUpdateManualProgress: (BookUiModel) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var selectedFormat by remember(book.id, preferredExportFormat) {
@@ -148,8 +151,11 @@ fun BookDetailSheet(
     val isPrivileged = currentClubRole == ClubRole.ADMIN || currentClubRole == ClubRole.SUPERVISOR
     val membersByUid = remember(clubMembers) { clubMembers.associateBy { it.uid } }
 
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
     HipatiaModalSheet(
-        onDismissRequest = onDismiss
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
     ) {
         Column(
             modifier = Modifier
@@ -251,6 +257,33 @@ fun BookDetailSheet(
                     color = MaterialTheme.colorScheme.secondary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                TextButton(
+                    onClick = { onUpdateManualProgress(book) },
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Actualizar página manual")
+                }
+            } else {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { onUpdateManualProgress(book) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Registrar progreso manual (página)")
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))

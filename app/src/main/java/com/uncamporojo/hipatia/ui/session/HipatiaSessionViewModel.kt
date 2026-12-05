@@ -1,5 +1,6 @@
 package com.uncamporojo.hipatia.ui.session
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.uncamporojo.hipatia.data.catalog.InstanceView
@@ -15,9 +16,18 @@ import com.uncamporojo.hipatia.data.local.HipatiaPreferencesManager
 import com.uncamporojo.hipatia.data.model.ClubDocument
 import com.uncamporojo.hipatia.data.model.ClubMemberDocument
 import com.uncamporojo.hipatia.data.model.UserDocument
+import com.uncamporojo.hipatia.data.repository.BetaAccessObservation
 import com.uncamporojo.hipatia.data.repository.HipatiaAuthRepository
 import com.uncamporojo.hipatia.data.repository.HipatiaSyncRepository
+import com.uncamporojo.hipatia.data.update.GitHubAppUpdateManager
+import com.uncamporojo.hipatia.domain.auth.BetaAccessRules
+import com.uncamporojo.hipatia.domain.auth.BetaAccessStatus
 import com.uncamporojo.hipatia.domain.library.BookRatingKey
+import com.uncamporojo.hipatia.domain.library.LibrarySanitizer
+import com.uncamporojo.hipatia.domain.library.ManualReadingProgressRules
+import com.uncamporojo.hipatia.domain.update.AppReleaseInfo
+import java.io.File
+import kotlin.math.roundToInt
 import com.uncamporojo.hipatia.domain.profile.ProfileBadgeSpec
 import com.uncamporojo.hipatia.domain.profile.ProfileBadgesEngine
 import com.uncamporojo.hipatia.ui.mock.HipatiaMockData
@@ -42,7 +52,9 @@ import com.uncamporojo.hipatia.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,6 +66,7 @@ import kotlinx.coroutines.withContext
 enum class SessionStage {
     LOADING,
     UNAUTHENTICATED,
+    NEEDS_BETA_ACCESS,
     NEEDS_GOOGLE_HANDLE,
     NEEDS_CLUB_ONBOARDING,
     AUTHENTICATED_READY
@@ -72,6 +85,22 @@ sealed interface PendingChallengeAction {
         val openExternallyAfter: Boolean = false,
         val forceInternalReader: Boolean = false
     ) : PendingChallengeAction
+}
+
+/**
+ * Estado del flujo opcional de actualización de la aplicación desde GitHub Releases.
+ */
+sealed interface AppUpdateDialogState {
+    data object Hidden : AppUpdateDialogState
+    data class Available(val release: AppReleaseInfo) : AppUpdateDialogState
+    data class Downloading(val release: AppReleaseInfo, val progress: Float?) : AppUpdateDialogState
+    data class ReadyToInstall(
+        val release: AppReleaseInfo,
+        val apkFile: File,
+        val needsPermission: Boolean,
+        val permissionDeniedOnce: Boolean = false
+    ) : AppUpdateDialogState
+    data class Error(val release: AppReleaseInfo, val message: String) : AppUpdateDialogState
 }
 
 /**
@@ -167,7 +196,12 @@ data class HipatiaSessionUiState(
     val activePublicProfile: PublicProfileUiModel? = null,
     val isLoadingPublicProfile: Boolean = false,
     val isUploadingAvatar: Boolean = false,
-    val profileBadges: List<ProfileBadgeSpec> = emptyList()
+    val profileBadges: List<ProfileBadgeSpec> = emptyList(),
+    val betaAccessStatus: BetaAccessStatus = BetaAccessStatus.LOADING,
+    val betaAccessEmail: String = "",
+    val betaAccessDisplayName: String = "",
+    val isRequestingBetaAccess: Boolean = false,
+    val appUpdateState: AppUpdateDialogState = AppUpdateDialogState.Hidden
 )
 
 class HipatiaSessionViewModel(
@@ -192,12 +226,17 @@ class HipatiaSessionViewModel(
         authRepository = authRepository
     )
 
+    private var betaAccessJob: Job? = null
     private var userProfileJob: Job? = null
     private var userReadingStatesJob: Job? = null
     private var userClubMembershipsJob: Job? = null
     private var userBookRatingsJob: Job? = null
     private var userBookListsJob: Job? = null
     private var clubSyncJob: Job? = null
+    private var hasCheckedAppUpdate: Boolean = false
+    private var appUpdateDownloadJob: Job? = null
+    private var activeAuthUid: String? = null
+    private var approvedBetaUid: String? = null
     private var observedClubId: String? = null
     private var hasLoadedClubMemberships: Boolean = false
     private val legacyMigrationAttemptedKeys = mutableSetOf<String>()
@@ -205,6 +244,7 @@ class HipatiaSessionViewModel(
     private var lastSyncedMembershipSnapshotKey: String? = null
     private var lastSyncedPublicProfileKey: String? = null
     private var catalogSearchJob: Job? = null
+    private var catalogCardEnrichmentJob: Job? = null
     private var suggestionsJob: Job? = null
     private var nextPageJob: Job? = null
     private var trendingLoadJob: Job? = null
@@ -216,23 +256,30 @@ class HipatiaSessionViewModel(
         observeAuthChanges()
     }
 
+    private fun cancelAuthenticatedDataJobs() {
+        userProfileJob?.cancel()
+        userReadingStatesJob?.cancel()
+        userClubMembershipsJob?.cancel()
+        userBookRatingsJob?.cancel()
+        userBookListsJob?.cancel()
+        clubSyncJob?.cancel()
+        readerSyncJobsByBookId.values.forEach { it.cancel() }
+        readerSyncJobsByBookId.clear()
+        observedClubId = null
+        hasLoadedClubMemberships = false
+        legacyMigrationAttemptedKeys.clear()
+        handlingRemovedClubId = null
+        lastSyncedMembershipSnapshotKey = null
+        lastSyncedPublicProfileKey = null
+    }
+
     private fun observeAuthChanges() {
         viewModelScope.launch {
             authRepository.observeAuthUser().collectLatest { firebaseUser ->
-                userProfileJob?.cancel()
-                userReadingStatesJob?.cancel()
-                userClubMembershipsJob?.cancel()
-                userBookRatingsJob?.cancel()
-                userBookListsJob?.cancel()
-                clubSyncJob?.cancel()
-                readerSyncJobsByBookId.values.forEach { it.cancel() }
-                readerSyncJobsByBookId.clear()
-                observedClubId = null
-                hasLoadedClubMemberships = false
-                legacyMigrationAttemptedKeys.clear()
-                handlingRemovedClubId = null
-                lastSyncedMembershipSnapshotKey = null
-                lastSyncedPublicProfileKey = null
+                betaAccessJob?.cancel()
+                cancelAuthenticatedDataJobs()
+                approvedBetaUid = null
+                activeAuthUid = firebaseUser?.uid
 
                 if (firebaseUser == null) {
                     clubController.closeThoughtComments()
@@ -261,22 +308,131 @@ class HipatiaSessionViewModel(
                             activePublicProfile = null,
                             isLoadingPublicProfile = false,
                             isUploadingAvatar = false,
-                            profileBadges = emptyList()
+                            profileBadges = emptyList(),
+                            betaAccessStatus = BetaAccessStatus.LOADING,
+                            betaAccessEmail = "",
+                            betaAccessDisplayName = "",
+                            isRequestingBetaAccess = false
                         )
                     }
                 } else {
-                    startObservingUserProfile(
+                    startObservingBetaAccess(
                         uid = firebaseUser.uid,
                         fallbackName = firebaseUser.displayName ?: "Lector",
                         fallbackEmail = firebaseUser.email ?: ""
                     )
-                    startObservingUserReadingStates(uid = firebaseUser.uid)
-                    startObservingUserClubMemberships(uid = firebaseUser.uid)
-                    startObservingUserBookRatings(uid = firebaseUser.uid)
-                    startObservingUserBookLists(uid = firebaseUser.uid)
                 }
             }
         }
+    }
+
+    private fun startObservingBetaAccess(
+        uid: String,
+        fallbackName: String,
+        fallbackEmail: String
+    ) {
+        betaAccessJob?.cancel()
+        _uiState.update {
+            it.copy(
+                betaAccessStatus = BetaAccessStatus.LOADING,
+                betaAccessEmail = fallbackEmail,
+                betaAccessDisplayName = fallbackName,
+                errorMessage = null
+            )
+        }
+        betaAccessJob = viewModelScope.launch {
+            syncRepository.observeBetaAccess(uid).collectLatest { observation ->
+                when (observation) {
+                    is BetaAccessObservation.Error -> {
+                        cancelAuthenticatedDataJobs()
+                        approvedBetaUid = null
+                        _uiState.update {
+                            it.copy(
+                                stage = SessionStage.NEEDS_BETA_ACCESS,
+                                betaAccessStatus = BetaAccessStatus.ERROR,
+                                isBusy = false
+                            )
+                        }
+                    }
+                    is BetaAccessObservation.Loaded -> {
+                        val doc = observation.document
+                        val status = BetaAccessRules.resolveBetaAccessStatus(
+                            rawStatus = doc?.status,
+                            hasDocument = doc != null
+                        )
+                        if (status == BetaAccessStatus.APPROVED) {
+                            _uiState.update {
+                                it.copy(
+                                    betaAccessStatus = BetaAccessStatus.APPROVED,
+                                    isRequestingBetaAccess = false,
+                                    errorMessage = null
+                                )
+                            }
+                            if (approvedBetaUid != uid) {
+                                approvedBetaUid = uid
+                                startObservingUserProfile(
+                                    uid = uid,
+                                    fallbackName = fallbackName,
+                                    fallbackEmail = fallbackEmail
+                                )
+                                startObservingUserReadingStates(uid = uid)
+                                startObservingUserClubMemberships(uid = uid)
+                                startObservingUserBookRatings(uid = uid)
+                                startObservingUserBookLists(uid = uid)
+                            }
+                        } else {
+                            cancelAuthenticatedDataJobs()
+                            approvedBetaUid = null
+                            _uiState.update {
+                                it.copy(
+                                    stage = SessionStage.NEEDS_BETA_ACCESS,
+                                    betaAccessStatus = status,
+                                    isBusy = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun requestBetaAccess() {
+        val current = _uiState.value
+        if (current.isRequestingBetaAccess) return
+        val uid = activeAuthUid ?: return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRequestingBetaAccess = true, errorMessage = null) }
+            val result = syncRepository.requestBetaAccess(
+                uid = uid,
+                email = current.betaAccessEmail,
+                displayName = current.betaAccessDisplayName
+            )
+            result.fold(
+                onSuccess = {
+                    _uiState.update { it.copy(isRequestingBetaAccess = false) }
+                },
+                onFailure = {
+                    _uiState.update {
+                        it.copy(
+                            isRequestingBetaAccess = false,
+                            errorMessage = "No se pudo enviar la solicitud. Comprueba tu conexión e inténtalo de nuevo."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun retryBetaAccessCheck() {
+        val uid = activeAuthUid ?: return
+        val current = _uiState.value
+        startObservingBetaAccess(
+            uid = uid,
+            fallbackName = current.betaAccessDisplayName.ifBlank { "Lector" },
+            fallbackEmail = current.betaAccessEmail
+        )
     }
 
     private fun startObservingUserProfile(
@@ -546,7 +702,10 @@ class HipatiaSessionViewModel(
                         } else {
                             val combined = mergeReaderStates(local = localState, remote = remoteState)
                             merged[bookId] = combined
-                            val hasLocalAdvances = localState.personalProgressFraction > remoteState.personalProgressFraction + 0.005f ||
+                            val localProgressChanged = localState.updatedAtMs > remoteState.updatedAtMs &&
+                                localState.personalProgressFraction != remoteState.personalProgressFraction
+                            val hasLocalAdvances = localProgressChanged ||
+                                localState.personalProgressFraction > remoteState.personalProgressFraction + 0.005f ||
                                 combined.highlights.size > remoteState.highlights.size ||
                                 combined.bookmarks.size > remoteState.bookmarks.size
                             if (hasLocalAdvances) {
@@ -566,10 +725,10 @@ class HipatiaSessionViewModel(
 
                     fun applyMerged(book: BookUiModel): BookUiModel {
                         val st = merged[book.id] ?: return book
-                        val bestProgress = maxOf(book.personalProgressFraction, st.personalProgressFraction)
+                        val bestProgress = resolveBookProgressFraction(book.personalProgressFraction, st)
                         return book.copy(
                             personalProgressFraction = bestProgress,
-                            pages = if (book.pages > 0) book.pages else st.totalPages
+                            pages = if (book.pages > 0) book.pages else st.totalPages.takeIf { it > 1 } ?: 0
                         )
                     }
 
@@ -616,19 +775,42 @@ class HipatiaSessionViewModel(
         }
     }
 
+    private fun resolveBookProgressFraction(
+        bookFraction: Float,
+        readerState: ReaderBookState?
+    ): Float = when {
+        readerState == null -> bookFraction
+        readerState.updatedAtMs > 0L -> readerState.personalProgressFraction.coerceIn(0f, 1f)
+        else -> maxOf(bookFraction, readerState.personalProgressFraction).coerceIn(0f, 1f)
+    }
+
     private fun mergeReaderStates(local: ReaderBookState, remote: ReaderBookState): ReaderBookState {
         val mergedBookmarks = (local.bookmarks + remote.bookmarks).distinctBy { it.id }
         val mergedHighlights = (local.highlights + remote.highlights).distinctBy { it.id }
-        val useRemotePosition = remote.personalProgressFraction > local.personalProgressFraction
+        val useRemotePosition = ManualReadingProgressRules.isRemoteStateNewer(
+            localUpdatedAtMs = local.updatedAtMs,
+            localFraction = local.personalProgressFraction,
+            remoteUpdatedAtMs = remote.updatedAtMs,
+            remoteFraction = remote.personalProgressFraction
+        )
+        val hasExplicitTimestamp = local.updatedAtMs > 0L || remote.updatedAtMs > 0L
+        val resolvedLocator = if (useRemotePosition) {
+            val remoteLoc = remote.readiumLocatorJson?.takeIf { it.isNotBlank() }
+            if (hasExplicitTimestamp) remoteLoc else (remoteLoc ?: local.readiumLocatorJson?.takeIf { it.isNotBlank() })
+        } else {
+            val localLoc = local.readiumLocatorJson?.takeIf { it.isNotBlank() }
+            if (hasExplicitTimestamp) localLoc else (localLoc ?: remote.readiumLocatorJson?.takeIf { it.isNotBlank() })
+        }
         return local.copy(
             lastPageIndex = if (useRemotePosition) remote.lastPageIndex else local.lastPageIndex,
             totalPages = maxOf(local.totalPages, remote.totalPages),
-            personalProgressFraction = maxOf(local.personalProgressFraction, remote.personalProgressFraction),
-            readiumLocatorJson = if (useRemotePosition) {
-                remote.readiumLocatorJson?.takeIf { it.isNotBlank() } ?: local.readiumLocatorJson
+            personalProgressFraction = if (useRemotePosition) {
+                remote.personalProgressFraction.coerceIn(0f, 1f)
             } else {
-                local.readiumLocatorJson?.takeIf { it.isNotBlank() } ?: remote.readiumLocatorJson
+                local.personalProgressFraction.coerceIn(0f, 1f)
             },
+            readiumLocatorJson = resolvedLocator,
+            updatedAtMs = maxOf(local.updatedAtMs, remote.updatedAtMs),
             bookmarks = mergedBookmarks,
             highlights = mergedHighlights,
             bookTitle = local.bookTitle.ifBlank { remote.bookTitle },
@@ -720,15 +902,22 @@ class HipatiaSessionViewModel(
                     fun enrichWithLocalState(book: BookUiModel): BookUiModel {
                         val localReaderState = readerStates[book.id]
                         val isDownloaded = book.isDownloaded || downloadedIds.contains(book.id)
-                        val personalFraction = localReaderState?.personalProgressFraction
-                            ?.takeIf { it > 0f }
-                            ?: book.personalProgressFraction
+                        val personalFraction = resolveBookProgressFraction(
+                            bookFraction = book.personalProgressFraction,
+                            readerState = localReaderState
+                        )
+                        val resolvedPages = if (book.pages > 0) {
+                            book.pages
+                        } else {
+                            localReaderState?.totalPages?.takeIf { it > 1 } ?: 0
+                        }
                         val matchedRating = ratingsByKey[
                             BookRatingKey.from(book.md5Hash, book.title, book.author)
                         ]
                         val userRating = book.userRating ?: matchedRating?.rating
                         val userReviewNote = book.userReviewNote.ifBlank { matchedRating?.reviewNote.orEmpty() }
                         return book.copy(
+                            pages = resolvedPages,
                             isDownloaded = isDownloaded,
                             personalProgressFraction = personalFraction,
                             userRating = userRating,
@@ -1308,10 +1497,8 @@ class HipatiaSessionViewModel(
                     isDownloaded = b.isDownloaded || downloadedIds.contains(b.id),
                     localEpubPath = b.localEpubPath ?: dl?.localEpubPath,
                     localPdfPath = b.localPdfPath ?: dl?.localPdfPath,
-                    personalProgressFraction = maxOf(
-                        b.personalProgressFraction,
-                        st?.personalProgressFraction ?: 0f
-                    )
+                    pages = if (b.pages > 0) b.pages else (st?.totalPages?.takeIf { it > 1 } ?: 0),
+                    personalProgressFraction = resolveBookProgressFraction(b.personalProgressFraction, st)
                 )
             }
 
@@ -1664,6 +1851,7 @@ class HipatiaSessionViewModel(
                         }
                     )
                 }
+                scheduleBackgroundCatalogCardEnrichment(results, queryTextSnapshot)
             } catch (ex: WebVerificationRequiredException) {
                 _uiState.update { state ->
                     if (state.catalogSearchQuery.trim() != queryTextSnapshot) return@update state
@@ -1739,12 +1927,38 @@ class HipatiaSessionViewModel(
             val userReviewNote = b.userReviewNote.ifBlank { matchedRating?.reviewNote.orEmpty() }
             b.copy(
                 isDownloaded = b.isDownloaded || state.localDownloadedIds.contains(b.id),
-                personalProgressFraction = localReaderState?.personalProgressFraction
-                    ?.takeIf { it > 0f }
-                    ?: b.personalProgressFraction,
+                pages = if (b.pages > 0) b.pages else (localReaderState?.totalPages?.takeIf { it > 1 } ?: 0),
+                personalProgressFraction = resolveBookProgressFraction(
+                    bookFraction = b.personalProgressFraction,
+                    readerState = localReaderState
+                ),
                 userRating = userRating,
                 userReviewNote = userReviewNote
             )
+        }
+    }
+
+    private fun scheduleBackgroundCatalogCardEnrichment(
+        books: List<BookUiModel>,
+        queryTextSnapshot: String
+    ) {
+        catalogCardEnrichmentJob?.cancel()
+        val targets = books
+            .filter { LibrarySanitizer.isPlaceholderSynopsis(it.synopsis, it.title) }
+            .take(8)
+        if (targets.isEmpty()) return
+
+        catalogCardEnrichmentJob = viewModelScope.launch {
+            targets.chunked(4).forEach { batch ->
+                if (!isActive || _uiState.value.catalogSearchQuery.trim() != queryTextSnapshot) return@launch
+                coroutineScope {
+                    batch.forEach { book ->
+                        launch {
+                            runCatching { enrichBookDetail(book) }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1946,23 +2160,76 @@ class HipatiaSessionViewModel(
     }
 
     /**
+     * Registra manualmente la página actual leída en un servicio externo o edición física,
+     * calcula el porcentaje equivalente, limpia el locator previo de Readium para que al abrir
+     * el lector integrado salte a esa posición, y sincroniza con Firestore.
+     */
+    fun updateManualReadingProgress(
+        book: BookUiModel,
+        page: Int,
+        totalPages: Int
+    ) {
+        val totalError = ManualReadingProgressRules.validateTotalPages(totalPages)
+        if (totalError != null) {
+            _uiState.update { it.copy(errorMessage = totalError) }
+            return
+        }
+        val pageError = ManualReadingProgressRules.validateManualPage(page, totalPages)
+        if (pageError != null) {
+            _uiState.update { it.copy(errorMessage = pageError) }
+            return
+        }
+
+        val fraction = ManualReadingProgressRules.pageToProgressFraction(page, totalPages)
+        val existing = _uiState.value.readerStatesByBookId[book.id]
+        val nowMs = System.currentTimeMillis()
+        val updatedState = (existing ?: ReaderBookState(bookId = book.id)).copy(
+            lastPageIndex = (page - 1).coerceAtLeast(0),
+            totalPages = totalPages,
+            personalProgressFraction = fraction,
+            readiumLocatorJson = null,
+            updatedAtMs = nowMs,
+            bookTitle = existing?.bookTitle?.ifBlank { book.title } ?: book.title,
+            bookAuthor = existing?.bookAuthor?.ifBlank { book.author } ?: book.author,
+            bookGenre = existing?.bookGenre?.ifBlank { book.genre } ?: book.genre,
+            bookSynopsis = existing?.bookSynopsis?.ifBlank { book.synopsis } ?: book.synopsis,
+            bookCoverUrl = existing?.bookCoverUrl ?: book.coverUrl,
+            bookSourceLabel = existing?.bookSourceLabel?.ifBlank { book.sourceLabel } ?: book.sourceLabel,
+            bookMirrorUrls = existing?.bookMirrorUrls?.ifEmpty { book.mirrorUrls } ?: book.mirrorUrls
+        )
+        onReaderStateUpdated(updatedState)
+        val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
+        _uiState.update {
+            it.copy(infoMessage = "Progreso registrado: pág. $page de $totalPages ($pct%).")
+        }
+    }
+
+    /**
      * Actualiza el progreso de lectura desde el lector digital integrado.
      */
     fun onReaderStateUpdated(updatedState: ReaderBookState) {
-        val fraction = updatedState.personalProgressFraction.coerceIn(0f, 1f)
+        val stampedState = if (updatedState.updatedAtMs > 0L) {
+            updatedState
+        } else {
+            updatedState.copy(updatedAtMs = System.currentTimeMillis())
+        }
+        val fraction = stampedState.personalProgressFraction.coerceIn(0f, 1f)
         _uiState.update { state ->
-            val updatedMap = state.readerStatesByBookId + (updatedState.bookId to updatedState)
+            val updatedMap = state.readerStatesByBookId + (stampedState.bookId to stampedState)
 
             fun applyFraction(book: BookUiModel): BookUiModel {
-                if (book.id != updatedState.bookId) return book
-                return book.copy(personalProgressFraction = fraction)
+                if (book.id != stampedState.bookId) return book
+                return book.copy(
+                    personalProgressFraction = fraction,
+                    pages = if (book.pages > 0) book.pages else (stampedState.totalPages.takeIf { it > 1 } ?: 0)
+                )
             }
 
             val updatedReadBooks = state.readBooks.map(::applyFraction).let { currentRead ->
-                if (fraction >= 0.98f && currentRead.none { it.id == updatedState.bookId }) {
+                if (fraction >= 0.98f && currentRead.none { it.id == stampedState.bookId }) {
                     val completedBook = state.activeReaderBook
-                        ?: state.downloadedBooks.firstOrNull { it.id == updatedState.bookId }
-                        ?: state.catalogBooks.firstOrNull { it.id == updatedState.bookId }
+                        ?: state.downloadedBooks.firstOrNull { it.id == stampedState.bookId }
+                        ?: state.catalogBooks.firstOrNull { it.id == stampedState.bookId }
                     if (completedBook != null) {
                         currentRead + completedBook.copy(
                             personalProgressFraction = fraction,
@@ -1990,14 +2257,14 @@ class HipatiaSessionViewModel(
         val clubId = currentState.userProfile.activeClubId
         val uid = currentState.userProfile.uid
         if (uid.isNotBlank()) {
-            readerSyncJobsByBookId[updatedState.bookId]?.cancel()
-            readerSyncJobsByBookId[updatedState.bookId] = viewModelScope.launch {
+            readerSyncJobsByBookId[stampedState.bookId]?.cancel()
+            readerSyncJobsByBookId[stampedState.bookId] = viewModelScope.launch {
                 delay(400)
-                syncRepository.upsertUserReadingState(uid = uid, state = updatedState)
+                syncRepository.upsertUserReadingState(uid = uid, state = stampedState)
                 if (!clubId.isNullOrBlank()) {
                     syncRepository.updateReadingProgressTransaction(
                         clubId = clubId,
-                        bookId = updatedState.bookId,
+                        bookId = stampedState.bookId,
                         uid = uid,
                         progressFraction = fraction
                     )
@@ -2304,5 +2571,152 @@ class HipatiaSessionViewModel(
 
     fun clearMessages() {
         _uiState.update { it.copy(errorMessage = null, infoMessage = null) }
+    }
+
+    fun checkForAppUpdateOnStartup(
+        preferencesManager: HipatiaPreferencesManager,
+        currentVersionName: String
+    ) {
+        if (hasCheckedAppUpdate) return
+        hasCheckedAppUpdate = true
+
+        viewModelScope.launch {
+            val skippedTag = withContext(Dispatchers.IO) {
+                preferencesManager.getSkippedUpdateTag()
+            }
+            val release = GitHubAppUpdateManager.checkForUpdate(
+                currentVersionName = currentVersionName,
+                skippedTag = skippedTag
+            ) ?: return@launch
+
+            _uiState.update { state ->
+                if (state.appUpdateState is AppUpdateDialogState.Hidden) {
+                    state.copy(appUpdateState = AppUpdateDialogState.Available(release))
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    fun startAppUpdateDownload(
+        context: Context,
+        release: AppReleaseInfo,
+        onInstallReady: (AppReleaseInfo, File) -> Unit
+    ) {
+        val asset = release.apkAsset ?: return
+        appUpdateDownloadJob?.cancel()
+        val appContext = context.applicationContext
+
+        appUpdateDownloadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(appUpdateState = AppUpdateDialogState.Downloading(release, progress = 0f))
+            }
+
+            val result = GitHubAppUpdateManager.downloadApk(
+                context = appContext,
+                asset = asset,
+                onProgress = { progress ->
+                    _uiState.update { state ->
+                        if (state.appUpdateState is AppUpdateDialogState.Downloading) {
+                            state.copy(
+                                appUpdateState = AppUpdateDialogState.Downloading(release, progress)
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }
+            )
+
+            result.fold(
+                onSuccess = { apkFile ->
+                    val needsPermission = !GitHubAppUpdateManager.canInstallPackages(appContext)
+                    _uiState.update {
+                        it.copy(
+                            appUpdateState = AppUpdateDialogState.ReadyToInstall(
+                                release = release,
+                                apkFile = apkFile,
+                                needsPermission = needsPermission
+                            )
+                        )
+                    }
+                    if (!needsPermission) {
+                        onInstallReady(release, apkFile)
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            appUpdateState = AppUpdateDialogState.Error(
+                                release = release,
+                                message = error.message
+                                    ?: "No se pudo descargar la actualización. Puedes abrir la versión en el navegador."
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun cancelAppUpdateDownload() {
+        appUpdateDownloadJob?.cancel()
+        appUpdateDownloadJob = null
+        _uiState.update { it.copy(appUpdateState = AppUpdateDialogState.Hidden) }
+    }
+
+    fun dismissAppUpdateDialog() {
+        if (_uiState.value.appUpdateState is AppUpdateDialogState.Downloading) return
+        _uiState.update { it.copy(appUpdateState = AppUpdateDialogState.Hidden) }
+    }
+
+    fun skipAppUpdateVersion(
+        preferencesManager: HipatiaPreferencesManager,
+        tagName: String
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferencesManager.saveSkippedUpdateTag(tagName)
+        }
+        _uiState.update { it.copy(appUpdateState = AppUpdateDialogState.Hidden) }
+    }
+
+    fun onInstallPermissionResult(
+        context: Context,
+        onInstallReady: (AppReleaseInfo, File) -> Unit
+    ) {
+        val current = _uiState.value.appUpdateState as? AppUpdateDialogState.ReadyToInstall ?: return
+        val granted = GitHubAppUpdateManager.canInstallPackages(context.applicationContext)
+        if (granted) {
+            _uiState.update {
+                it.copy(
+                    appUpdateState = current.copy(
+                        needsPermission = false,
+                        permissionDeniedOnce = false
+                    )
+                )
+            }
+            onInstallReady(current.release, current.apkFile)
+        } else {
+            _uiState.update {
+                it.copy(
+                    appUpdateState = current.copy(
+                        needsPermission = true,
+                        permissionDeniedOnce = true
+                    )
+                )
+            }
+        }
+    }
+
+    fun markInstallLaunchError(release: AppReleaseInfo) {
+        _uiState.update {
+            it.copy(
+                appUpdateState = AppUpdateDialogState.Error(
+                    release = release,
+                    message = "No se pudo abrir el instalador del sistema. Puedes descargar el APK desde el navegador."
+                )
+            )
+        }
     }
 }

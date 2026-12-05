@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.HowToVote
 import androidx.compose.material.icons.outlined.Info
@@ -126,6 +127,7 @@ fun HomeScreen(
     onClearPollDraftBooks: () -> Unit = {},
     onBookClick: (BookUiModel) -> Unit = {},
     onOpenReaderClick: (BookUiModel) -> Unit = onBookClick,
+    onUpdateManualProgressClick: (BookUiModel) -> Unit = {},
     onJoinOrCreateClubClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -192,6 +194,7 @@ fun HomeScreen(
                     isOpeningReader = isOpeningReader,
                     onBookDetailClick = { bookOfTheMonth?.let(onBookClick) },
                     onContinueReadingClick = { bookOfTheMonth?.let(onOpenReaderClick) },
+                    onUpdateManualProgressClick = { bookOfTheMonth?.let(onUpdateManualProgressClick) },
                     onOpenClubManagementClick = onOpenClubManagementClick,
                     onExploreCatalogClick = onExploreCatalogClick
                 )
@@ -468,6 +471,7 @@ private fun BookOfTheMonthCard(
     isOpeningReader: Boolean,
     onBookDetailClick: () -> Unit,
     onContinueReadingClick: () -> Unit,
+    onUpdateManualProgressClick: () -> Unit,
     onOpenClubManagementClick: () -> Unit,
     onExploreCatalogClick: () -> Unit
 ) {
@@ -674,6 +678,23 @@ private fun BookOfTheMonthCard(
                 color = MaterialTheme.colorScheme.secondary,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onUpdateManualProgressClick) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Registrar pág.",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
 

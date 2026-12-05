@@ -35,6 +35,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.uncamporojo.hipatia.BuildConfig
 import com.uncamporojo.hipatia.data.catalog.MirrorService
 import com.uncamporojo.hipatia.data.catalog.SearchProviderId
 import com.uncamporojo.hipatia.data.catalog.WebVerificationRequiredException
@@ -43,10 +44,14 @@ import com.uncamporojo.hipatia.data.local.ExternalReaderHelper
 import com.uncamporojo.hipatia.data.local.HipatiaPreferencesManager
 import com.uncamporojo.hipatia.data.local.LocalBookStorageManager
 import com.uncamporojo.hipatia.data.notifications.HipatiaNotificationManager
+import com.uncamporojo.hipatia.data.update.GitHubAppUpdateManager
 import com.uncamporojo.hipatia.domain.library.BookListRules
 import com.uncamporojo.hipatia.domain.library.BookRatingKey
 import com.uncamporojo.hipatia.domain.library.LibrarySanitizer
+import com.uncamporojo.hipatia.domain.update.AppReleaseInfo
+import com.uncamporojo.hipatia.ui.components.AppUpdateDialog
 import com.uncamporojo.hipatia.ui.components.BookDetailSheet
+import com.uncamporojo.hipatia.ui.components.ManualProgressDialog
 import com.uncamporojo.hipatia.ui.components.BookListPickerSheet
 import com.uncamporojo.hipatia.ui.components.ClubSwitcherSheet
 import com.uncamporojo.hipatia.ui.components.HipatiaBottomBar
@@ -69,6 +74,7 @@ import com.uncamporojo.hipatia.ui.model.ShowcaseBookUiModel
 import com.uncamporojo.hipatia.ui.navigation.HipatiaRoutes
 import com.uncamporojo.hipatia.ui.navigation.HipatiaTopLevelDestination
 import com.uncamporojo.hipatia.ui.screens.auth.AuthScreen
+import com.uncamporojo.hipatia.ui.screens.auth.BetaAccessGateScreen
 import com.uncamporojo.hipatia.ui.screens.calendar.CalendarScreen
 import com.uncamporojo.hipatia.ui.screens.club.ClubManagementScreen
 import com.uncamporojo.hipatia.ui.screens.club.ClubOnboardingScreen
@@ -78,6 +84,7 @@ import com.uncamporojo.hipatia.ui.screens.library.LibraryScreen
 import com.uncamporojo.hipatia.ui.screens.profile.ProfileScreen
 import com.uncamporojo.hipatia.ui.screens.reader.KindleReaderScreen
 import com.uncamporojo.hipatia.ui.screens.settings.SettingsScreen
+import com.uncamporojo.hipatia.ui.session.AppUpdateDialogState
 import com.uncamporojo.hipatia.ui.session.HipatiaSessionUiState
 import com.uncamporojo.hipatia.ui.session.HipatiaSessionViewModel
 import com.uncamporojo.hipatia.ui.session.PendingChallengeAction
@@ -131,6 +138,28 @@ fun HipatiaAppRoot(
         sessionViewModel.hydrateLocalStorageState(
             savedStates = localStoragePair.first,
             persistedDownloads = localStoragePair.second
+        )
+        sessionViewModel.checkForAppUpdateOnStartup(
+            preferencesManager = preferencesManager,
+            currentVersionName = BuildConfig.VERSION_NAME
+        )
+    }
+
+    val appContext = context.applicationContext
+    val launchApkInstaller: (AppReleaseInfo, File) -> Unit = { release, apkFile ->
+        runCatching {
+            appContext.startActivity(GitHubAppUpdateManager.createInstallApkIntent(appContext, apkFile))
+        }.onFailure {
+            sessionViewModel.markInstallLaunchError(release)
+        }
+    }
+
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        sessionViewModel.onInstallPermissionResult(
+            context = context,
+            onInstallReady = launchApkInstaller
         )
     }
 
@@ -211,6 +240,20 @@ fun HipatiaAppRoot(
                 onCompleteGoogleHandle = sessionViewModel::completeGoogleHandle,
                 onSignOutClick = sessionViewModel::signOut,
                 onSendPasswordResetEmail = sessionViewModel::sendPasswordResetEmail,
+                modifier = modifier
+            )
+        }
+
+        sessionState.stage == SessionStage.NEEDS_BETA_ACCESS -> {
+            BetaAccessGateScreen(
+                status = sessionState.betaAccessStatus,
+                userEmail = sessionState.betaAccessEmail,
+                userDisplayName = sessionState.betaAccessDisplayName,
+                isRequesting = sessionState.isRequestingBetaAccess,
+                errorMessage = sessionState.errorMessage,
+                onRequestAccess = sessionViewModel::requestBetaAccess,
+                onRetry = sessionViewModel::retryBetaAccessCheck,
+                onSignOut = sessionViewModel::signOut,
                 modifier = modifier
             )
         }
@@ -311,6 +354,7 @@ fun HipatiaAppRoot(
                 onOpenReaderForBook = sessionViewModel::openReaderForBook,
                 onCloseReader = sessionViewModel::closeReader,
                 onReaderStateUpdated = sessionViewModel::onReaderStateUpdated,
+                onUpdateManualReadingProgress = sessionViewModel::updateManualReadingProgress,
                 onShareHighlightToClub = sessionViewModel::shareHighlightToClub,
                 onPostInfoMessage = sessionViewModel::postInfoMessage,
                 onClearMessages = sessionViewModel::clearMessages,
@@ -348,6 +392,36 @@ fun HipatiaAppRoot(
             )
         }
     }
+
+    AppUpdateDialog(
+        state = sessionState.appUpdateState,
+        onStartDownload = { release ->
+            sessionViewModel.startAppUpdateDownload(
+                context = context,
+                release = release,
+                onInstallReady = launchApkInstaller
+            )
+        },
+        onCancelDownload = sessionViewModel::cancelAppUpdateDownload,
+        onDismissLater = sessionViewModel::dismissAppUpdateDialog,
+        onSkipVersion = { tagName ->
+            sessionViewModel.skipAppUpdateVersion(preferencesManager, tagName)
+        },
+        onRequestInstallPermission = {
+            runCatching {
+                installPermissionLauncher.launch(
+                    GitHubAppUpdateManager.createInstallPermissionIntent(context)
+                )
+            }
+        },
+        onInstallApk = launchApkInstaller,
+        onOpenInBrowser = { url ->
+            GitHubAppUpdateManager.createOpenBrowserIntent(url)?.let { intent ->
+                runCatching { context.startActivity(intent) }
+            }
+            sessionViewModel.dismissAppUpdateDialog()
+        }
+    )
 }
 
 @Composable
@@ -404,6 +478,7 @@ fun HipatiaAppShell(
     onOpenReaderForBook: (BookUiModel) -> Unit = {},
     onCloseReader: () -> Unit = {},
     onReaderStateUpdated: (ReaderBookState) -> Unit = {},
+    onUpdateManualReadingProgress: (BookUiModel, Int, Int) -> Unit = { _, _, _ -> },
     onShareHighlightToClub: (String, KindleHighlightQuote) -> Unit = { _, _ -> },
     onPostInfoMessage: (String) -> Unit = {},
     onClearMessages: () -> Unit = {},
@@ -451,6 +526,7 @@ fun HipatiaAppShell(
     var bookForListPicker by remember { mutableStateOf<BookUiModel?>(null) }
     var isEnrichingSelectedBook by remember { mutableStateOf(false) }
     var pendingDeleteLocalBook by remember { mutableStateOf<BookUiModel?>(null) }
+    var manualProgressTargetBook by remember { mutableStateOf<BookUiModel?>(null) }
 
     val onToggleFutureReads: (BookUiModel) -> Unit = { book ->
         clubActions.onToggleBookInList(BookListRules.DEFAULT_FUTURE_READS_ID, book)
@@ -1031,6 +1107,7 @@ fun HipatiaAppShell(
                     },
                     onBookClick = { book -> selectedBookForDetail = book },
                     onOpenReaderClick = { book -> triggerDownloadBook(book, true, false, false) },
+                    onUpdateManualProgressClick = { book -> manualProgressTargetBook = book },
                     onJoinOrCreateClubClick = onOpenClubOnboarding
                 )
             }
@@ -1512,7 +1589,32 @@ fun HipatiaAppShell(
             onSetAsClubCurrentBook = { target ->
                 clubActions.onSetClubCurrentBook(target, "", true)
             },
+            onUpdateManualProgress = { target -> manualProgressTargetBook = target },
             onDismiss = { selectedBookForDetail = null }
+        )
+    }
+
+    manualProgressTargetBook?.let { targetBook ->
+        ManualProgressDialog(
+            book = targetBook,
+            readerState = sessionState.readerStatesByBookId[targetBook.id],
+            onConfirm = { page, totalPages ->
+                onUpdateManualReadingProgress(
+                    targetBook,
+                    page,
+                    totalPages
+                )
+                val updatedFraction = com.uncamporojo.hipatia.domain.library.ManualReadingProgressRules
+                    .pageToProgressFraction(page, totalPages)
+                if (selectedBookForDetail?.id == targetBook.id) {
+                    selectedBookForDetail = selectedBookForDetail?.copy(
+                        personalProgressFraction = updatedFraction,
+                        pages = if ((selectedBookForDetail?.pages ?: 0) > 0) selectedBookForDetail!!.pages else totalPages
+                    )
+                }
+                manualProgressTargetBook = null
+            },
+            onDismiss = { manualProgressTargetBook = null }
         )
     }
 
