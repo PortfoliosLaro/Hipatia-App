@@ -194,7 +194,8 @@ data class ReaderBookState(
     val pageMargins: Float = 1.0f,
     val publisherStyles: Boolean = true,
     val scrollMode: Boolean = false,
-    val textAlign: String = "JUSTIFY"
+    val textAlign: String = "JUSTIFY",
+    val updatedAtMs: Long = 0L
 )
 
 data class BookUiModel(

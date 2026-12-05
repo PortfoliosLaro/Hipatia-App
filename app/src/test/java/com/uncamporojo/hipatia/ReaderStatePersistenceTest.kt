@@ -165,4 +165,30 @@ class ReaderStatePersistenceTest {
         assertNull(restored.highlights.first().locatorJson)
         assertEquals("#F6D55C", restored.highlights.first().highlightColorHex)
     }
+
+    @Test
+    fun readerBookState_manualProgressClearsPreviousLocatorAndPreservesUpdatedAtMs() {
+        val previous = ReaderBookState(
+            bookId = "book_manual_01",
+            lastPageIndex = 9,
+            totalPages = 200,
+            personalProgressFraction = 0.05f,
+            readiumLocatorJson = """{"href":"ch1.xhtml"}""",
+            updatedAtMs = 1_000L
+        )
+        val manualUpdate = previous.copy(
+            lastPageIndex = 99,
+            personalProgressFraction = 0.50f,
+            readiumLocatorJson = null,
+            updatedAtMs = 5_000L
+        )
+
+        val json = LocalBookStorageManager.readerStateToJson(manualUpdate, existing = previous)
+        val restored = LocalBookStorageManager.readerStateFromJson("book_manual_01", json)
+
+        assertNull(restored.readiumLocatorJson)
+        assertEquals(99, restored.lastPageIndex)
+        assertEquals(0.50f, restored.personalProgressFraction, 0.001f)
+        assertEquals(5_000L, restored.updatedAtMs)
+    }
 }

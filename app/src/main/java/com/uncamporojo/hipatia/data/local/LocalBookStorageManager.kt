@@ -392,7 +392,8 @@ class LocalBookStorageManager(context: Context) {
             put("fontSizeSp", state.fontSizeSp.coerceIn(12, 32))
             put("useSerifFont", state.useSerifFont)
             put("readerPaperTheme", state.readerPaperTheme.ifBlank { "AUTO" })
-            put("readiumLocatorJson", state.readiumLocatorJson ?: existing?.readiumLocatorJson.orEmpty())
+            put("readiumLocatorJson", state.readiumLocatorJson?.takeIf { it.isNotBlank() }.orEmpty())
+            put("updatedAtMs", state.updatedAtMs.takeIf { it > 0L } ?: existing?.updatedAtMs ?: 0L)
             put("fontScale", state.fontScale.toDouble())
             put("fontFamilyKey", state.fontFamilyKey.ifBlank { "ORIGINAL" })
             put("lineHeight", state.lineHeight.toDouble())
@@ -527,7 +528,8 @@ class LocalBookStorageManager(context: Context) {
                 },
                 publisherStyles = root.optBoolean("publisherStyles", true),
                 scrollMode = root.optBoolean("scrollMode", false),
-                textAlign = root.optString("textAlign", "JUSTIFY").ifBlank { "JUSTIFY" }
+                textAlign = root.optString("textAlign", "JUSTIFY").ifBlank { "JUSTIFY" },
+                updatedAtMs = root.optLong("updatedAtMs", 0L).coerceAtLeast(0L)
             )
         }
 

@@ -3,4 +3,7 @@
     <files-path
         name="books"
         path="books/" />
+    <cache-path
+        name="updates"
+        path="updates/" />
 </paths>
