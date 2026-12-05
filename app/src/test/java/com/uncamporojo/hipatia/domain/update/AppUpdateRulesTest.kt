@@ -62,7 +62,7 @@ class AppUpdateRulesTest {
                 "name": "0.1.3-beta",
                 "draft": true,
                 "prerelease": true,
-                "html_url": "https://github.com/PortfoliosLaro/Hipatia-App/releases/tag/0.1.3-beta",
+                "html_url": "https://github.com/PortfoliosLaro/hipatia/releases/tag/0.1.3-beta",
                 "body": "Borrador",
                 "assets": []
               },
@@ -71,12 +71,12 @@ class AppUpdateRulesTest {
                 "name": "Hipatia 0.1.2-beta",
                 "draft": false,
                 "prerelease": true,
-                "html_url": "https://github.com/PortfoliosLaro/Hipatia-App/releases/tag/0.1.2-beta",
+                "html_url": "https://github.com/PortfoliosLaro/hipatia/releases/tag/0.1.2-beta",
                 "body": "Notas de 0.1.2-beta",
                 "assets": [
                   {
                     "name": "hipatia-0.1.2-beta-arm64-v8a.apk",
-                    "browser_download_url": "https://github.com/PortfoliosLaro/Hipatia-App/releases/download/0.1.2-beta/hipatia-0.1.2-beta-arm64-v8a.apk",
+                    "browser_download_url": "https://github.com/PortfoliosLaro/hipatia/releases/download/0.1.2-beta/hipatia-0.1.2-beta-arm64-v8a.apk",
                     "size": 12345678
                   }
                 ]
@@ -86,7 +86,7 @@ class AppUpdateRulesTest {
                 "name": "0.1.1-beta",
                 "draft": false,
                 "prerelease": true,
-                "html_url": "https://github.com/PortfoliosLaro/Hipatia-App/releases/tag/0.1.1-beta",
+                "html_url": "https://github.com/PortfoliosLaro/hipatia/releases/tag/0.1.1-beta",
                 "body": "Actual",
                 "assets": []
               }
@@ -130,7 +130,7 @@ class AppUpdateRulesTest {
                 "name": null,
                 "draft": false,
                 "prerelease": true,
-                "html_url": "https://github.com/PortfoliosLaro/Hipatia-App/releases/tag/0.1.2-beta",
+                "html_url": "https://github.com/PortfoliosLaro/hipatia/releases/tag/0.1.2-beta",
                 "body": null,
                 "assets": []
               }
@@ -161,7 +161,7 @@ class AppUpdateRulesTest {
 
     private fun apk(name: String): AppReleaseAsset = AppReleaseAsset(
         name = name,
-        downloadUrl = "https://github.com/PortfoliosLaro/Hipatia-App/releases/download/0.1.2-beta/$name",
+        downloadUrl = "https://github.com/PortfoliosLaro/hipatia/releases/download/0.1.2-beta/$name",
         sizeBytes = 10_000_000L
     )
 }
