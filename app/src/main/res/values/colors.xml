@@ -1,2 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources />
+<resources>
+    <color name="hipatia_splash_background">#F6EFE2</color>
+</resources>

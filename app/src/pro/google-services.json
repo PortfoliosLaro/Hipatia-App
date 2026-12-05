@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "313161624052-fg6ef6c4q4r50e7u61h4dc2alidm38pq.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.uncamporojo.hipatia",
+            "certificate_hash": "5462a92e1615804e1af9100da986d582a811f3e9"
+          }
+        },
+        {
           "client_id": "313161624052-u97tp6sf3gu70q6knj19tms7ndu8ahit.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {

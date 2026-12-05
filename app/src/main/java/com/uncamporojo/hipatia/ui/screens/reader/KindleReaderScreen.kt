@@ -319,22 +319,27 @@ fun KindleReaderScreen(
         val result = bookOpener.openBook(book, preferredFormat = activeFormatOverride)
         result.fold(
             onSuccess = { opened ->
-                val positionsCount = runCatching { opened.publication.positions().size }
-                    .getOrDefault(0)
-                    .coerceAtLeast(1)
+                val positions = runCatching { opened.publication.positions() }.getOrDefault(emptyList())
+                val positionsCount = positions.size.coerceAtLeast(1)
 
                 val savedLocator = readerState.readiumLocatorJson
                     ?.takeIf { it.isNotBlank() }
                     ?.let { json -> runCatching { Locator.fromJSON(JSONObject(json)) }.getOrNull() }
 
-                val initialLoc = savedLocator ?: if (readerState.personalProgressFraction > 0f) {
-                    runCatching {
-                        opened.publication.locateProgression(
-                            readerState.personalProgressFraction.toDouble().coerceIn(0.0, 1.0)
-                        )
-                    }.getOrNull()
-                } else {
-                    null
+                val initialLoc = savedLocator ?: when {
+                    readerState.personalProgressFraction <= 0f -> null
+                    positions.isNotEmpty() &&
+                        positions.size == readerState.totalPages &&
+                        readerState.lastPageIndex in positions.indices -> {
+                        positions[readerState.lastPageIndex]
+                    }
+                    else -> {
+                        runCatching {
+                            opened.publication.locateProgression(
+                                readerState.personalProgressFraction.toDouble().coerceIn(0.0, 1.0)
+                            )
+                        }.getOrNull()
+                    }
                 }
 
                 totalPositions = positionsCount
@@ -476,7 +481,8 @@ fun KindleReaderScreen(
                 totalPages = totalPositions.coerceAtLeast(1),
                 personalProgressFraction = progression,
                 preferredFormat = if (openedBook?.isPdf == true) "PDF" else "EPUB",
-                readiumLocatorJson = json ?: readerState.readiumLocatorJson
+                readiumLocatorJson = json ?: readerState.readiumLocatorJson,
+                updatedAtMs = System.currentTimeMillis()
             )
         }
     }

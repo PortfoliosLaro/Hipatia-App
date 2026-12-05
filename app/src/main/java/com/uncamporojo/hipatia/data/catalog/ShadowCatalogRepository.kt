@@ -615,20 +615,26 @@ class ShadowCatalogRepository(
             val preferredLanguage = targetLanguage ?: "Español"
 
             val bestForSynopsis = matching
-                .filter { !LibrarySanitizer.isPlaceholderSynopsis(it.synopsis, book.title) }
+                .filter { entry ->
+                    if (LibrarySanitizer.isPlaceholderSynopsis(entry.synopsis, book.title)) return@filter false
+                    if (targetLanguage != null) {
+                        val entryLang = detectSynopsisLanguage(entry.synopsis, entry.languageLabel)
+                        if (!entryLang.equals("Sin especificar", ignoreCase = true) &&
+                            !entryLang.equals(targetLanguage, ignoreCase = true)
+                        ) {
+                            return@filter false
+                        }
+                    }
+                    true
+                }
                 .maxByOrNull { entry ->
                     var score = 0
                     if (entry.sourceLabel == ZLibraryEapiClient.SOURCE_LABEL) score += 40
                     if (entry.sourceLabel == "Apple Books") score += 35
                     if (entry.sourceLabel == "Google Books") score += 30
                     val entryLang = detectSynopsisLanguage(entry.synopsis, entry.languageLabel)
-                    when {
-                        entryLang.equals(preferredLanguage, ignoreCase = true) -> score += 45
-                        targetLanguage != null &&
-                            !entryLang.equals("Sin especificar", ignoreCase = true) &&
-                            !entryLang.equals(targetLanguage, ignoreCase = true) -> score -= 45
-                        entryLang.equals("Español", ignoreCase = true) -> score += 20
-                    }
+                    if (entryLang.equals(preferredLanguage, ignoreCase = true)) score += 45
+                    else if (entryLang.equals("Español", ignoreCase = true)) score += 20
                     if (!entry.author.isNullOrBlank() && bookHasRealAuthor && authorsAreCompatible(book.author, entry.author)) {
                         score += 10
                     }
@@ -722,6 +728,16 @@ class ShadowCatalogRepository(
             "it" -> "it"
             "pt" -> "pt"
             else -> "es"
+        }
+
+        fun languageLabelToOpenLibraryCode(label: String): String? = when (languageLabelToIsoCode(label)) {
+            "es" -> "spa"
+            "en" -> "eng"
+            "fr" -> "fre"
+            "de" -> "ger"
+            "it" -> "ita"
+            "pt" -> "por"
+            else -> null
         }
 
         fun parseGutendexSearchJson(jsonString: String): List<BookUiModel> {
@@ -1262,7 +1278,8 @@ class ShadowCatalogRepository(
             }
             val openLibraryDeferred = async {
                 withTimeoutOrNull(5500L) {
-                    runCatching { fetchOpenLibraryEditorial(cleanTitle, cleanAuthor) }.getOrDefault(emptyList())
+                    val olLang = languageLabelToOpenLibraryCode(book.languageLabel)
+                    runCatching { fetchOpenLibraryEditorial(cleanTitle, cleanAuthor, olLang) }.getOrDefault(emptyList())
                 }.orEmpty()
             }
 
@@ -1386,13 +1403,18 @@ class ShadowCatalogRepository(
         return res.takeIf { it.statusCode in 200..299 }?.body?.let(::parseGoogleBooksSearchJson).orEmpty()
     }
 
-    private fun fetchOpenLibraryEditorial(title: String, author: String?): List<EditorialMetadataEntry> {
+    private fun fetchOpenLibraryEditorial(
+        title: String,
+        author: String?,
+        languageCode: String? = null
+    ): List<EditorialMetadataEntry> {
         val encodedTitle = URLEncoder.encode(title, StandardCharsets.UTF_8.name())
         val authorParam = author?.takeIf { it.isNotBlank() }?.let {
             "&author=${URLEncoder.encode(it, StandardCharsets.UTF_8.name())}"
         }.orEmpty()
+        val langParam = languageCode?.takeIf { it.isNotBlank() }?.let { "&language=$it" }.orEmpty()
         val searchRes = HipatiaHttpClient.executeGet(
-            "https://openlibrary.org/search.json?title=$encodedTitle$authorParam&limit=5",
+            "https://openlibrary.org/search.json?title=$encodedTitle$authorParam$langParam&limit=5",
             CONNECT_TIMEOUT_MS,
             READ_TIMEOUT_MS
         )
